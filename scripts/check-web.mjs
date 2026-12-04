@@ -327,6 +327,81 @@ await test('collect: parseLine routes H and D lines', () => {
     const h = K.parseHeader('H,format=1,boot_id=42,i2c_hz=400000,simulated=1,foo=bar');
     assert.equal(h.format, 1); assert.equal(h.boot_id, 42); assert.equal(h.foo, 'bar');
 });
+await test('collect over Wi-Fi: RemoteSource feeds server lines into the same pipeline and maps r / n / z', async () => {
+    const calls = [];
+    let lines = [];
+    const fakeFetch = async (url, opts = {}) => {
+        calls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : null });
+        if (opts.method === 'POST') return { ok: true, status: 200, json: async () => ({ status: 'ok' }) };
+        const after = Number(/after=(-?\d+)/.exec(url)[1]);
+        const out = after < 0 ? [] : lines.filter((l) => l.id > after);
+        const last = out.length ? out[out.length - 1].id : Math.max(after, 10);
+        return { ok: true, status: 200, json: async () => ({ status: 'ok', online: true, collect: true, last_id: last, more: false, lines: out }) };
+    };
+    let clock = 0;
+    const d = new C7.Device({ serial: null, now: () => clock });
+    const info = [];
+    const src = new K.RemoteSource(7, { fetch: fakeFetch, intervalMs: 2 ** 30, onInfo: (t) => info.push(t), playout: false });
+    const got = [];
+    d.on('collect', (m) => got.push(m.text));
+    await d.startRemote(src);
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(d.source, 'wifi'); assert.equal(d.connected, true); assert.equal(d.simulated, false);
+    assert.equal(src.after, 10, 'first poll skips old lines');
+    lines = [
+        { id: 11, boot_id: 5, n: 0, text: 'H,format=2,boot_id=5' },
+        { id: 12, boot_id: 5, n: 1, text: dLine(0, 63, earInts, earInts, c7Ints) },
+        { id: 13, boot_id: 5, n: 2, text: dLine(1, 63, earInts, earInts, c7Ints) },
+    ];
+    await src.poll();
+    assert.equal(got.length, 2); assert.equal(src.after, 13); assert.equal(d.state, 'live');
+    await src.poll();
+    assert.equal(got.length, 2, 'no repeats');
+    clock += 3000; d.tick();
+    assert.equal(d.state, 'live', 'Wi-Fi bursts do not count as stale at 3 s');
+    clock += 1000; d.tick();
+    assert.equal(d.state, 'stale');
+    assert.equal(await d.send('r\n'), true);
+    assert.equal(await d.send('z\n'), true);
+    assert.equal(await d.send('s\n'), false, 'I2C scan is USB only');
+    const posts = calls.filter((c) => c.method === 'POST').map((c) => c.body);
+    assert.deepEqual(JSON.parse(JSON.stringify(posts)), [{ device: 7, collect: true }, { device: 7, cmd: 'z' }]);
+    await d.disconnect();
+    const last = calls.filter((c) => c.method === 'POST').pop().body;
+    assert.deepEqual(JSON.parse(JSON.stringify(last)), { device: 7, collect: false }, 'disconnect tells the board to stop');
+    assert.equal(d.connected, false); assert.equal(d.staleMs, 1200);
+    assert.ok(info.some((t) => /ส่งข้อมูลถึงเซิร์ฟเวอร์/.test(t)));
+});
+await test('collect over Wi-Fi: Playout smooths bursts on the board clock, keeps order, drops nothing', () => {
+    const P = new K.Playout({ minDelayMs: 300, marginMs: 100 });
+    const D = (seq) => dLine(seq, 63, earInts, earInts, c7Ints); // t = 1000 + seq * 20
+    const out = [];
+    // board clock 1000..; 50 lines arrive in bursts of 25 every 500 ms, each burst 600 ms after its last line
+    let seq = 0;
+    for (let burst = 0; burst < 8; burst++) {
+        const arrive = 1000 + (burst + 1) * 500 + 100 + 5000; // page clock = board + 5000 + network
+        if (burst === 3) P.push('[ESP-LOG] hello', arrive);
+        for (let k = 0; k < 25; k++) P.push(D(seq++), arrive);
+    }
+    assert.equal(P.pending, 201);
+    // releasing every 10 ms gives an even stream: never more than one D line per 20 ms step once started
+    const times = [];
+    for (let now = 5000; now < 12000; now += 10) {
+        const before = out.length;
+        P.pump(now, (x) => out.push(x));
+        for (let i = before; i < out.length; i++) if (out[i].startsWith('D,')) times.push(now);
+    }
+    assert.equal(out.length, 201, 'every line released');
+    const seqs = out.filter((x) => x.startsWith('D,')).map((x) => Number(x.split(',')[1]));
+    assert.deepEqual(seqs, Array.from({ length: 200 }, (_, i) => i), 'order kept');
+    assert.ok(out.indexOf('[ESP-LOG] hello') === 75, 'log line keeps its place');
+    const steps = times.slice(60).map((t, i, a) => (i ? t - a[i - 1] : 20)).slice(1);
+    assert.ok(Math.max(...steps) <= 30 && Math.min(...steps) >= 10, `steady 20 ms steps after warm-up: ${Math.min(...steps)}..${Math.max(...steps)}`);
+    assert.ok(P.delayMs >= 300 && P.delayMs < 1200, `delay ${P.delayMs}`);
+    // reboot: board clock goes back, estimate restarts, lines still come out
+    P.push(D(0).replace(',1000,', ',50,'), 20000);
+    assert.equal(P.pump(20000 + 8000, (x) => out.push(x)), 1);
+});
 await test('collect: D line decodes into units', () => {
     const s = K.parseData(dLine(7, 63, earInts, earInts, c7Ints));
     assert.equal(s.seq, 7); assert.equal(s.tDev, 1140); assert.equal(s.flags, 63);

@@ -3,8 +3,10 @@
  * Shared database access for the WiFi path (ingest.php, devices.php). docs/WIFI.md explains the setup.
  *
  * Schema (1 device -> many readings):
- *   c7_devices  one row per headset, found by device_uid (made from the ESP32 MAC)
- *   c7_readings one row per sample, device_id -> c7_devices.id
+ *   c7_devices     one row per headset, found by device_uid (made from the ESP32 MAC)
+ *   c7_readings    one row per sample, device_id -> c7_devices.id
+ *   c7_raw_lines   collect-mode lines (H / D / JSON / [ESP-LOG]) relayed to collect.html, kept 24 h
+ *   c7_collect_ctl one row per device: collect.html wants raw data (want + page_seen) and a pending command
  *
  * Settings come from api/config.local.php (not in git, copy config.sample.php). The C7_CONFIG environment
  * variable can point at another file; scripts/check-api.mjs uses it to test against SQLite.
@@ -22,6 +24,8 @@ function c7_json($code, $payload) {
 }
 
 function c7_fail($code, $message) {
+    // The reason only (never the body or key), so a board stuck on 4xx can be diagnosed from .local/server.err.log.
+    if ($code >= 400 && $code < 500) error_log("C7 {$code} " . basename($_SERVER['SCRIPT_NAME'] ?? '') . ': ' . $message);
     c7_json($code, ['status' => 'error', 'message' => $message]);
 }
 
@@ -62,13 +66,14 @@ function c7_pdo() {
     return $pdo;
 }
 
-/** Creates both tables on first use. api/db_schema.sql holds the same MySQL statements for manual setup. */
+/** Creates the tables on first use. api/db_schema.sql holds the same MySQL statements for manual setup. */
 function c7_ensure_schema(PDO $pdo) {
     try {
-        $pdo->query('SELECT 1 FROM c7_readings LIMIT 1');
+        // c7_collect_ctl is the newest table: a database made by an older version gets the new tables too.
+        $pdo->query('SELECT 1 FROM c7_collect_ctl LIMIT 1');
         return;
     } catch (Throwable $e) {
-        // tables are missing, create them below
+        // tables are missing, create them below (every statement is IF NOT EXISTS)
     }
     if (c7_driver($pdo) === 'sqlite') {
         $pdo->exec("CREATE TABLE IF NOT EXISTS c7_devices (
@@ -101,6 +106,22 @@ function c7_ensure_schema(PDO $pdo) {
             UNIQUE (device_id, boot_id, seq)
         )");
         $pdo->exec('CREATE INDEX IF NOT EXISTS ix_c7_readings_time ON c7_readings (device_id, recorded_at)');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS c7_raw_lines (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            device_id INTEGER NOT NULL REFERENCES c7_devices(id) ON DELETE CASCADE,
+            boot_id INTEGER NOT NULL,
+            rseq INTEGER NOT NULL,
+            received_ms INTEGER NOT NULL,
+            content TEXT NOT NULL,
+            UNIQUE (device_id, boot_id, rseq)
+        )");
+        $pdo->exec('CREATE INDEX IF NOT EXISTS ix_c7_raw_lines_time ON c7_raw_lines (received_ms)');
+        $pdo->exec("CREATE TABLE IF NOT EXISTS c7_collect_ctl (
+            device_id INTEGER PRIMARY KEY REFERENCES c7_devices(id) ON DELETE CASCADE,
+            want INTEGER NOT NULL DEFAULT 0,
+            page_seen INTEGER NOT NULL DEFAULT 0,
+            cmd TEXT NULL
+        )");
         return;
     }
     foreach (c7_mysql_schema() as $sql) $pdo->exec($sql);
@@ -110,6 +131,28 @@ function c7_mysql_schema() {
     $sql = file_get_contents(__DIR__ . '/db_schema.sql');
     $sql = preg_replace('/^\s*--.*$/m', '', $sql);
     return array_values(array_filter(array_map('trim', explode(';', $sql)), 'strlen'));
+}
+
+/** Seconds the collect page may go without polling before the board is told to stop raw data. */
+const C7_COLLECT_PAGE_TIMEOUT = 30;
+/** Raw lines older than this are deleted (they are a relay to collect.html, which keeps the CSV). */
+const C7_RAW_KEEP_SECONDS = 86400;
+
+/** True when collect.html asked this device for raw data and is still polling. */
+function c7_collect_wanted(PDO $pdo, $deviceId) {
+    $s = $pdo->prepare('SELECT want, page_seen FROM c7_collect_ctl WHERE device_id = ?');
+    $s->execute([$deviceId]);
+    $r = $s->fetch();
+    return $r && (int)$r['want'] === 1 && time() - (int)$r['page_seen'] <= C7_COLLECT_PAGE_TIMEOUT;
+}
+
+/** Insert-or-update one c7_collect_ctl row; $fields is a subset of want, page_seen, cmd. */
+function c7_collect_set(PDO $pdo, $deviceId, array $fields) {
+    $ignore = c7_driver($pdo) === 'sqlite' ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
+    $pdo->prepare("{$ignore} INTO c7_collect_ctl (device_id, want, page_seen) VALUES (?, 0, 0)")->execute([$deviceId]);
+    if (!$fields) return;
+    $set = implode(', ', array_map(fn($k) => "{$k} = ?", array_keys($fields)));
+    $pdo->prepare("UPDATE c7_collect_ctl SET {$set} WHERE device_id = ?")->execute(array_merge(array_values($fields), [$deviceId]));
 }
 
 /** Local time with milliseconds, the format of c7_readings.recorded_at. */

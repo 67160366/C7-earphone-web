@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="th"><head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>วงจรแบต C7</title>
+<script type="importmap">{"imports":{"three":"./assets/vendor/three/three.module.js"}}</script>
+<link rel="stylesheet" href="assets/fonts/fonts.css">
+<style>
+/* Same look as wiring.html: a 3D stage on the left, a panel on the right; stacks on phones. */
+:root {
+  --bg: #e9eef0; --bench: #f6f8f9; --fg: #142024; --muted: #5a6b71; --line: #cfd9dd;
+  --accent: #0a7c86; --accent-soft: #d5ecee; --warn: #b4441f; --warn-soft: #fbe6dc;
+  --n-bp: #d0312d; --n-gnd: #2a2a2e; --n-5v: #e5731b; --solder: #c27a00; --plug: #0f9aa5;
+  --font-body: "IBM Plex Sans Thai", "Leelawadee UI", Tahoma, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", Consolas, ui-monospace, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0f1719; --bench: #152125; --fg: #e3ecee; --muted: #93a6ac; --line: #26373c;
+    --accent: #3cc3cc; --accent-soft: #143439; --warn: #f08a62; --warn-soft: #3a2018; --n-gnd: #9aa1a7; --solder: #f0a83a; color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0f1719; --bench: #152125; --fg: #e3ecee; --muted: #93a6ac; --line: #26373c;
+  --accent: #3cc3cc; --accent-soft: #143439; --warn: #f08a62; --warn-soft: #3a2018; --n-gnd: #9aa1a7; --solder: #f0a83a; color-scheme: dark;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body {
+  margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font-body); font-size: 15px; line-height: 1.55;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 20px 32px;
+}
+header { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px 16px; margin-bottom: 14px; }
+h1 { font-size: 1.5rem; margin: 0; text-wrap: balance; }
+.sub { color: var(--muted); margin: 0; }
+.sub a, .note a { color: var(--accent); }
+.mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+.grid { display: grid; grid-template-columns: minmax(0, 1fr) 400px; gap: 16px; align-items: start; }
+@media (max-width: 960px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+.left { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.stage {
+  position: relative; border: 1px solid var(--line); border-radius: 14px; overflow: hidden;
+  height: min(72vh, 720px); min-height: 420px;
+  background: radial-gradient(ellipse at 50% 35%, #5d6b72 0%, #2b3439 55%, #161c1f 100%);
+}
+.stage canvas { display: block; width: 100%; height: 100%; touch-action: none; cursor: grab; }
+.stage canvas:active { cursor: grabbing; }
+.hint { position: absolute; left: 12px; bottom: 10px; right: 12px; font-size: 12px; color: #c4d0d4; pointer-events: none; }
+.legend {
+  position: absolute; left: 12px; top: 12px; background: rgba(16, 24, 27, .82); color: #eef4f5;
+  border: 1px solid rgba(255,255,255,.16); border-radius: 10px; padding: 8px 10px; font-size: 12px; display: grid; gap: 3px;
+}
+.legend span { display: flex; align-items: center; gap: 6px; }
+.sw { display: inline-block; width: 18px; height: 4px; border-radius: 2px; flex: none; }
+.badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; border-radius: 9px; font: 700 11px var(--font-mono); color: #fff; padding: 0 4px; flex: none; }
+.badge.s { background: #c27a00; } .badge.p { background: #0f9aa5; } .badge.r { background: #8a4fd0; }
+@media (max-width: 520px) { .legend { font-size: 11px; padding: 6px 8px; } .stage { height: 64vh; min-height: 360px; } }
+.panel { display: flex; flex-direction: column; gap: 14px; min-width: 0; }
+.card { background: var(--bench); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; min-width: 0; }
+.card h2 { font-size: .8rem; margin: 0 0 10px; color: var(--muted); letter-spacing: .06em; }
+.card h3 { margin: 0 0 6px; font-size: 1rem; }
+.seg { display: grid; grid-template-columns: repeat(var(--cols, 3), 1fr); gap: 6px; }
+.seg button, .btn {
+  font: inherit; font-size: 13px; padding: 7px 8px; border-radius: 8px; border: 1px solid var(--line);
+  background: transparent; color: var(--fg); cursor: pointer; line-height: 1.3;
+}
+.seg button[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent); }
+.btn.main { background: var(--accent); border-color: var(--accent); color: var(--bench); }
+button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+button:disabled { opacity: .45; cursor: default; }
+.stepnav { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.stepnav .count { flex: 1; text-align: center; font-size: 13px; color: var(--muted); }
+.dots { display: flex; flex-wrap: wrap; gap: 4px; margin-bottom: 10px; }
+.dots button { width: 28px; height: 28px; padding: 0; border-radius: 14px; font: 600 12px var(--font-mono); text-align: center; }
+ul.tight, ol.tight { margin: 6px 0 0; padding-left: 20px; font-size: 13.5px; }
+ul.tight li, ol.tight li { margin: 4px 0; }
+.measure { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--accent-soft); font-size: 13px; }
+.warnbox { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--warn-soft); color: var(--fg); font-size: 13px; border-left: 3px solid var(--warn); }
+.row { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; font-size: 13px; margin-top: 10px; }
+.row label { display: inline-flex; gap: 6px; align-items: center; cursor: pointer; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .04em; }
+td small { display: block; color: var(--muted); font-size: 11.5px; }
+tr[data-on="1"] td { background: var(--accent-soft); }
+.note { font-size: 12.5px; color: var(--muted); margin: 8px 0 0; }
+.schem .scroll { overflow-x: auto; }
+.schem svg { width: 100%; min-width: 600px; height: auto; display: block; }
+.schem text { font-family: var(--font-mono); font-size: 11px; fill: var(--fg); }
+.schem .t2 { font-family: var(--font-body); font-size: 10.5px; fill: var(--muted); }
+.schem .box { fill: var(--bg); stroke: var(--muted); stroke-width: 1.2; }
+.schem .bp { stroke: var(--n-bp); } .schem .gnd { stroke: var(--n-gnd); } .schem .v5 { stroke: var(--n-5v); }
+.schem .w { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-linecap: round; }
+.schem .j { fill: var(--solder); } .schem .pl { fill: var(--plug); }
+.schem .jt { font: 700 9px var(--font-mono); fill: #fff; }
+.method { white-space: nowrap; }
+</style>
+</head><body>
+<header>
+  <h1>วงจรแบตในกล่อง C7</h1>
+  <p class="sub"><a href="wiring.html">แบบอุปกรณ์เสริม</a> · <a href="structure.html">โครงสร้างในกล่อง</a> · แผนภาพประกอบการบัดกรี บอร์ดขนาดจริง ยังไม่ได้ลองต่อกับของจริง</p>
+</header>
+
+<div class="grid">
+  <div class="left">
+    <div class="stage" id="stage">
+      <canvas id="c" aria-label="โมเดล 3 มิติของวงจรแบต: แบต LiPo, TP4056, สวิตช์, MT3608, ตัวเก็บประจุ และ ESP32 พร้อมสายและจุดบัดกรี ลากเพื่อหมุน"></canvas>
+      <div class="legend" aria-hidden="true">
+        <span><i class="sw" style="background:var(--n-bp)"></i>ไฟบวกแบต 3.0–4.2 V</span>
+        <span><i class="sw" style="background:var(--n-5v)"></i>ไฟ 5 V จาก MT3608</span>
+        <span><i class="sw" style="background:#55595e"></i>GND (ลบ)</span>
+        <span><i class="badge s">1</i>จุดบัดกรี</span>
+        <span><i class="badge p">P</i>จุดเสียบ ไม่บัดกรี</span>
+      </div>
+      <div class="hint" id="hint">ลากเพื่อหมุน · ล้อเมาส์/สองนิ้วเพื่อซูม · แตะบอร์ดหรือสายเพื่อดูรายละเอียด</div>
+    </div>
+
+    <div class="card schem">
+      <h2>ผังวงจร (มองง่าย ไม่ตรงตำแหน่งจริง)</h2>
+      <div class="scroll"><svg viewBox="0 0 760 250" role="img" aria-label="ผังวงจร: แบต ไป TP4056 ไป สวิตช์ ไป MT3608 ไป ESP32 โดยมีตัวเก็บประจุคร่อมขาออก MT3608">
+        <!-- boxes -->
+        <rect class="box" x="10" y="60" width="90" height="120" rx="8"/><text x="55" y="50" text-anchor="middle">LiPo</text><text class="t2" x="55" y="198" text-anchor="middle">3.7 V 1100 mAh</text>
+        <text x="78" y="93">+</text><text x="78" y="153">−</text>
+        <rect class="box" x="160" y="40" width="120" height="160" rx="8"/><text x="220" y="30" text-anchor="middle">TP4056</text>
+        <text x="168" y="83">B+</text><text x="168" y="143">B−</text><text x="236" y="63">OUT+</text><text x="236" y="183">OUT−</text>
+        <text class="t2" x="220" y="113" text-anchor="middle">R3: 122 → 302</text><text class="t2" x="220" y="128" text-anchor="middle">USB-C ชาร์จ</text>
+        <rect class="box" x="320" y="28" width="70" height="44" rx="6"/><text x="355" y="20" text-anchor="middle">สวิตช์</text>
+        <text class="t2" x="326" y="66">ริม</text><text class="t2" x="360" y="66">กลาง</text>
+        <rect class="box" x="430" y="40" width="120" height="160" rx="8"/><text x="490" y="30" text-anchor="middle">MT3608</text>
+        <text x="436" y="63">VIN+</text><text x="436" y="183">VIN−</text><text x="500" y="63">VOUT+</text><text x="500" y="183">VOUT−</text>
+        <text class="t2" x="490" y="120" text-anchor="middle">ตั้ง 5.0 V</text>
+        <rect class="box" x="670" y="40" width="80" height="160" rx="8"/><text x="710" y="30" text-anchor="middle">ESP32</text>
+        <text x="676" y="63">VIN</text><text x="676" y="183">GND</text>
+        <!-- wires -->
+        <path class="w bp" d="M100 88 H160"/><path class="w gnd" d="M100 148 H160"/>
+        <path class="w bp" d="M280 58 H300 V50 H330"/><path class="w bp" d="M370 50 H400 V58 H430"/>
+        <path class="w gnd" d="M280 178 H430"/>
+        <path class="w v5" d="M550 58 H670"/><path class="w gnd" d="M550 178 H670"/>
+        <!-- capacitor -->
+        <path class="w v5" d="M600 58 V106"/><path class="w gnd" d="M600 130 V178"/>
+        <line x1="585" y1="106" x2="615" y2="106" stroke="var(--fg)" stroke-width="2.4"/><path d="M585 124 Q600 116 615 124" fill="none" stroke="var(--fg)" stroke-width="2.4"/>
+        <text x="620" y="112">+</text><text class="t2" x="620" y="130">470 µF</text>
+        <!-- joints -->
+        <g><circle class="j" cx="160" cy="88" r="9"/><text class="jt" x="160" y="91" text-anchor="middle">7</text></g>
+        <g><circle class="j" cx="160" cy="148" r="9"/><text class="jt" x="160" y="151" text-anchor="middle">8</text></g>
+        <g><circle class="j" cx="280" cy="58" r="9"/><text class="jt" x="280" y="61" text-anchor="middle">1</text></g>
+        <g><circle class="j" cx="330" cy="50" r="9"/><text class="jt" x="330" y="53" text-anchor="middle">2</text></g>
+        <g><circle class="j" cx="370" cy="50" r="9"/><text class="jt" x="370" y="53" text-anchor="middle">3</text></g>
+        <g><circle class="j" cx="430" cy="58" r="9"/><text class="jt" x="430" y="61" text-anchor="middle">4</text></g>
+        <g><circle class="j" cx="280" cy="178" r="9"/><text class="jt" x="280" y="181" text-anchor="middle">5</text></g>
+        <g><circle class="j" cx="430" cy="178" r="9"/><text class="jt" x="430" y="181" text-anchor="middle">6</text></g>
+        <g><circle class="j" cx="550" cy="58" r="9"/><text class="jt" x="550" y="61" text-anchor="middle">9</text></g>
+        <g><circle class="j" cx="550" cy="178" r="9"/><text class="jt" x="550" y="181" text-anchor="middle">10</text></g>
+        <g><circle class="pl" cx="670" cy="58" r="9"/><text class="jt" x="670" y="61" text-anchor="middle">P1</text></g>
+        <g><circle class="pl" cx="670" cy="178" r="9"/><text class="jt" x="670" y="181" text-anchor="middle">P2</text></g>
+        <text class="t2" x="10" y="238">แบตมีวงจรป้องกันของตัวเองอยู่แล้ว · DW01 บน TP4056 อยู่ระหว่าง B− กับ OUT− จึงต้องต่อ MT3608 VIN− ที่ OUT− เท่านั้น</text>
+      </svg></div>
+    </div>
+  </div>
+
+  <div class="panel">
+    <div class="card">
+      <h2>ขั้นตอนประกอบ</h2>
+      <div class="dots" id="dots" role="group" aria-label="เลือกขั้นตอน"></div>
+      <div class="stepnav">
+        <button class="btn" id="prev">ก่อนหน้า</button>
+        <span class="count" id="count"></span>
+        <button class="btn main" id="next">ถัดไป</button>
+      </div>
+      <div id="step"></div>
+      <div class="row">
+        <label><input type="checkbox" id="pinNames" checked> ชื่อขา</label>
+        <label><input type="checkbox" id="marks" checked> หมายเลขจุดต่อ</label>
+        <button class="btn" id="fitAll">ดูทั้งวงจร</button>
+      </div>
+    </div>
+
+    <div class="card" id="info"></div>
+
+    <div class="card">
+      <h2>จุดต่อทั้งหมด</h2>
+      <div class="tablewrap"><table id="joints"></table></div>
+      <p class="note">ความยาวสายคิดจากทางเดินสายในกล่อง C7 (หน้าโครงสร้างในกล่อง) แล้วบวกเผื่อปลายละ 1 ซม. สำหรับปอกและงอ ยังไม่ได้วัดกับกล่องที่พิมพ์จริง</p>
+    </div>
+
+    <div class="card">
+      <h2>ส่วนไหนบัดกรี ส่วนไหนใช้วิธีอื่น</h2>
+      <div class="tablewrap"><table>
+        <tr><th>ส่วน</th><th>วิธี</th></tr>
+        <tr><td>ตัวต้านทาน R3 บน TP4056</td><td>บัดกรี (ถอดตัวเดิม ใส่ 3 kΩ)</td></tr>
+        <tr><td>สายแบต → B+ / B−</td><td>บัดกรี หรือใส่หัว JST ให้ถอดแบตได้<small>หัว JST ไม่อยู่ในรายการซื้อ</small></td></tr>
+        <tr><td>TP4056 ↔ สวิตช์ ↔ MT3608</td><td>บัดกรี + ท่อหดทุกจุด</td></tr>
+        <tr><td>ตัวเก็บประจุ 470 µF</td><td>บัดกรีขาเข้าแผ่น VOUT ของ MT3608 ตรง ๆ</td></tr>
+        <tr><td>MT3608 → ESP32</td><td>บัดกรีฝั่ง MT3608 · ฝั่ง ESP32 เสียบหัวจัมเปอร์ตัวเมีย</td></tr>
+        <tr><td>ตัวแบต</td><td>เทปโฟมสองหน้า ห้ามบัดกรีหรือจี้หัวแร้งที่ตัวเซลล์</td></tr>
+        <tr><td>TP4056, MT3608</td><td>ช่องบนพื้นกล่อง + ตะขอล็อก</td></tr>
+        <tr><td>สวิตช์</td><td>ร่องรับชิดผนังล่าง ก้านลอดช่องผนัง หยดกาวร้อนถ้าหลวม</td></tr>
+        <tr><td>ตัวปรับของ MT3608</td><td>หยดกาว (หรือยาทาเล็บ) ล็อกหลังตั้ง 5.0 V</td></tr>
+      </table></div>
+    </div>
+
+    <div class="card">
+      <h2>ข้อควรระวัง</h2>
+      <ul class="tight">
+        <li><b>ห้ามให้สายแบตแดงกับดำแตะกัน</b> ถ้าเป็นสายเปลือย ให้ตัดและบัดกรีทีละเส้น โดยพันเทปปิดอีกเส้นไว้</li>
+        <li>วัดขั้วสายแบตด้วยมิเตอร์ก่อน สีสายหรือหัว JST ของบางร้านเรียงกลับด้าน</li>
+        <li>MT3608 VIN− ต่อที่ <span class="mono">OUT−</span> ห้ามต่อที่ <span class="mono">B−</span> ถ้าต่อลัดไปที่ B− วงจรจะไม่ตัดไฟตอนแบตหมดหรือลัดวงจร</li>
+        <li>ตั้ง VOUT ให้ได้ 5.0 V ก่อนเสียบ ESP32 ทุกครั้ง ถ้าตัวปรับเลื่อน ไฟออกขึ้นได้ถึง 28 V</li>
+        <li>ตัวเก็บประจุมีขั้ว ขาฝั่งแถบสีคือขาลบ ไปที่ VOUT− ถ้าใส่กลับขั้วอาจบวมหรือแตก</li>
+        <li>ปิดสวิตช์ก่อนชาร์จและก่อนเสียบ USB เข้า ESP32 เพื่อไม่ให้ไฟเข้า 2 ทางพร้อมกัน</li>
+        <li>สวมท่อหดเข้าสายก่อนบัดกรี จี้แต่ละจุดไม่เกิน 2–3 วินาที ใช้ฟลักซ์สำหรับงานอิเล็กทรอนิกส์ ห้ามใช้น้ำยาประสานชนิดกรด</li>
+        <li>ถ้าแบตบวม ร้อน หรือมีกลิ่น ให้เลิกใช้ทันที</li>
+      </ul>
+    </div>
+
+    <div class="card">
+      <h2>ของที่ใช้</h2>
+      <div class="tablewrap"><table>
+        <tr><th>ของ</th><th>สเปก</th></tr>
+        <tr><td>แบต LiPo 803040</td><td>3.7 V 1100 mAh 1 เซลล์ 40 × 30 × 8 มม.</td></tr>
+        <tr><td>TP4056 USB-C มีวงจรป้องกัน</td><td>ต้องมีแผ่น OUT+ / OUT− (ชิป DW01 + 8205A)</td></tr>
+        <tr><td>ตัวต้านทาน 3 kΩ (302)</td><td>ติดผิว 0603 หรือ 0805 · ชาร์จ 1200 ÷ 3000 = 0.4 A</td></tr>
+        <tr><td>สวิตช์เลื่อน SS12D00 G3</td><td>3 ขา ใช้ 2 ขา (ขาริมฝั่ง ON + ขากลาง)</td></tr>
+        <tr><td>MT3608 Step Up</td><td>ตั้ง 5.0 V</td></tr>
+        <tr><td>ตัวเก็บประจุอิเล็กโทรไลต์</td><td>470 µF 10 V หรือ 16 V Ø6.3 มม.</td></tr>
+        <tr><td>สายไฟอ่อน 26AWG</td><td>แดงและดำ</td></tr>
+        <tr><td>สายจัมเปอร์เมีย-เมีย</td><td>2 เส้น ตัดปลายหนึ่งทิ้ง</td></tr>
+        <tr><td>ท่อหด</td><td>Ø1.5–2 มม. สำหรับสาย, Ø3–4 มม. สำหรับขาสวิตช์และขาตัวเก็บประจุ</td></tr>
+      </table></div>
+      <p class="note">รายการซื้อพร้อมร้านอยู่ใน docs/SHOPPING_LIST.md หมวด 2 และ 3</p>
+    </div>
+  </div>
+</div>
+<script type="module" src="assets/battery.js"></script>
+</body></html>

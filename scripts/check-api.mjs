@@ -159,6 +159,55 @@ try {
   check('device ไม่ใช่ตัวเลข 400', r.code === 400);
   const g = await fetch(`${base}/ingest.php`);
   check('ingest.php ไม่รับ GET (405)', g.status === 405);
+
+  // ---- เก็บข้อมูลผ่าน Wi-Fi (collect.html <-> api/collect.php <-> ingest.php raw) ----
+  const cget = async (q) => { const x = await fetch(`${base}/collect.php${q}`); return { code: x.status, json: await x.json() }; };
+  const cpost = async (body) => {
+    const x = await fetch(`${base}/collect.php`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    return { code: x.status, json: await x.json() };
+  };
+  const C = 'c7-cccccccccccc';
+  r = await post(batch(C, 700, [sample(0, 0, 0)]));
+  const idC = r.json.device_id;
+  check('บอร์ดที่ยังไม่มีใครขอค่าดิบ: คำตอบ collect 0 และไม่มี cmd', r.json.collect === 0 && r.json.cmd === null, JSON.stringify(r.json));
+
+  r = await cget(`?device=${idC}`);
+  const start = r.json.last_id;
+  check('collect.php after=-1 ไม่ส่งบรรทัดเก่า', r.code === 200 && r.json.lines.length === 0 && r.json.online === true && r.json.collect === false, JSON.stringify(r.json));
+
+  r = await cpost({ device: idC, collect: true });
+  check('หน้าเก็บข้อมูลขอค่าดิบ', r.code === 200 && r.json.collect === true, JSON.stringify(r.json));
+  r = await cpost({ device: idC, cmd: 'z' });
+  check('หน้าเก็บข้อมูลสั่งตั้งศูนย์', r.code === 200);
+
+  const rawLines = ['H,format=2,boot_id=700', 'D,0,1000,7,1,2,3', '[ESP-LOG] say "hi" \\ ok', 'x'.repeat(1200)];
+  r = await post(batch(C, 700, [], { raw_first: 0, raw: rawLines }));
+  check('บอร์ดได้ collect 1 และ cmd z ในคำตอบ (รูปแบบที่เฟิร์มแวร์หา)',
+    r.code === 200 && /"collect":1/.test(JSON.stringify(r.json)) && /"cmd":"z"/.test(JSON.stringify(r.json)) && r.json.raw_saved === 4, JSON.stringify(r.json));
+  r = await post(batch(C, 700, [], { raw_first: 2, raw: rawLines.slice(2).concat(['D,1,1020,7']) }));
+  check('ส่งค่าดิบซ้ำไม่เกิดแถวซ้ำ และ cmd ส่งครั้งเดียว', r.json.raw_saved === 1 && r.json.cmd === null && r.json.collect === 1, JSON.stringify(r.json));
+
+  r = await cget(`?device=${idC}&after=${start}`);
+  const got = r.json.lines;
+  check('collect.php อ่านบรรทัดครบตามลำดับ', got.length === 5 && got.map((x) => x.n).join() === '0,1,2,3,4' && got[1].text === 'D,0,1000,7,1,2,3', JSON.stringify(got.map((x) => x.n)));
+  check('เครื่องหมายคำพูดอยู่ครบ และบรรทัดยาวถูกตัดที่ 1000', got[2].text === rawLines[2] && got[3].text.length === 1000);
+  r = await cget(`?device=${idC}&after=${r.json.last_id}`);
+  check('อ่านต่อจาก last_id ไม่ได้บรรทัดซ้ำ', r.json.lines.length === 0);
+  r = await post(batch('c7-aaaaaaaaaaaa', 112, [], { raw_first: 0, raw: ['D,9'] }));
+  r = await cget(`?device=${idC}&after=${start}`);
+  check('บรรทัดของบอร์ดอื่นไม่ปนเข้ามา', r.json.lines.length === 5);
+
+  r = await cpost({ device: idC, collect: false });
+  r = await post(batch(C, 700, []));
+  check('หยุดแล้วบอร์ดได้ collect 0', r.json.collect === 0, JSON.stringify(r.json));
+  r = await cpost({ device: idC, cmd: 'r' });
+  check('คำสั่งที่ไม่รู้จัก 400', r.code === 400);
+  r = await cpost({ device: 9999, collect: true });
+  check('collect.php บอร์ดที่ไม่มี 404', r.code === 404);
+  r = await post(batch(C, 700, [], { raw_first: 0, raw: [1, 2] }));
+  check('raw ที่ไม่ใช่ข้อความ 400', r.code === 400);
+  r = await post(batch(C, 700, [], { raw_first: 0, raw: Array.from({ length: 601 }, () => 'D') }));
+  check('เกิน 600 บรรทัด 400', r.code === 400);
 } catch (e) {
   fail++;
   console.log(`FAIL ${e.stack || e}`);

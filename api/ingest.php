@@ -13,20 +13,23 @@
  * - ตัวอย่างที่ valid=false ไม่ถูกเก็บ แต่ยังอัปเดตสถานะของบอร์ด
  * - ส่งซ้ำ (device, boot_id, seq เดิม) ไม่เกิดแถวซ้ำ
  * - CVA คิดซ้ำด้วยสูตร geometry 1 ทุกแถว ตัวอย่างที่ cva_angle ไม่ตรงสูตรถูกปฏิเสธ
+ * - "raw_first" + "raw" (ไม่บังคับ): บรรทัดโหมดเก็บข้อมูลที่บอร์ดส่งต่อให้ collect.html ลง c7_raw_lines (ไม่เกิน 600 บรรทัด)
+ * - คำตอบมี "collect":1 เมื่อหน้าเก็บข้อมูลรอค่าดิบอยู่ และ "cmd":"z" เมื่อหน้าเก็บข้อมูลสั่งตั้งศูนย์ (ส่งครั้งเดียว)
  */
 
 require_once __DIR__ . '/db.php';
 
 const C7_GEOMETRY_ID = 1;
 const C7_MAX_SAMPLES = 100;
+const C7_MAX_RAW = 600;
 
 if ($_SERVER['REQUEST_METHOD'] !== 'POST') c7_fail(405, 'Use POST');
 
 $cfg = c7_config();
 $raw = file_get_contents('php://input');
-if (strlen($raw) > 65536) c7_fail(413, 'Body too large');
+if (strlen($raw) > 262144) c7_fail(413, 'Body too large');
 $body = json_decode($raw, true);
-if (!is_array($body)) c7_fail(400, 'Body must be JSON');
+if (!is_array($body)) c7_fail(400, 'Body must be JSON (' . json_last_error_msg() . ')');
 
 $sentKey = $_SERVER['HTTP_X_C7_KEY'] ?? ($body['key'] ?? '');
 if ($cfg['ingest_key'] === '' || $cfg['ingest_key'] === 'CHANGE_ME' || !is_string($sentKey)
@@ -118,6 +121,27 @@ foreach ($samples as $i => $s) {
     $rows[] = [$bootId, $s['seq'], c7_time($now - $age / 1000), $cal, $pitch, $roll, $yaw, $tilt, $cva, $sensors, $protocol, $geometry];
 }
 
+// Collect-mode lines relayed for collect.html: "raw_first" = number of the first line, "raw" = the lines in order.
+$raw = $body['raw'] ?? [];
+if (!is_array($raw) || ($raw && array_keys($raw) !== range(0, count($raw) - 1))) c7_fail(400, 'raw must be an array');
+if (count($raw) > C7_MAX_RAW) c7_fail(400, 'At most ' . C7_MAX_RAW . ' raw lines per request');
+$rawFirst = $raw ? uint_field($body, 'raw_first', 4294967295) : 0;
+if ($rawFirst + count($raw) > 4294967296) c7_fail(400, 'raw_first out of range');
+$rawLines = [];
+foreach ($raw as $i => $line) {
+    if (!is_string($line)) c7_fail(400, 'raw lines must be text');
+    $line = preg_replace('/[\x00-\x1F\x7F]/', ' ', $line);
+    if (!preg_match('//u', $line)) $line = c7_strip_non_utf8($line);
+    // Cut by characters (the board already cuts at 1000 bytes); a line cut short simply fails to parse on the page.
+    if (preg_match('/^.{1001}/us', $line)) { preg_match('/^.{1000}/us', $line, $m); $line = $m[0]; }
+    $rawLines[] = [$rawFirst + $i, $line];
+}
+
+/** Drops bytes that are not valid UTF-8 (the board cuts long lines by bytes). */
+function c7_strip_non_utf8($s) {
+    return preg_replace('/[\x80-\xFF]/', '?', $s);
+}
+
 $pdo = c7_pdo();
 $nowText = date('Y-m-d H:i:s', (int)$now);
 $name = text_field($body, 'name', 64);
@@ -160,6 +184,34 @@ try {
         }
         $pdo->commit();
     }
+
+    $rawSaved = 0;
+    if ($rawLines) {
+        $ignore = c7_driver($pdo) === 'sqlite' ? 'INSERT OR IGNORE' : 'INSERT IGNORE';
+        $insertRaw = $pdo->prepare("{$ignore} INTO c7_raw_lines (device_id, boot_id, rseq, received_ms, content) VALUES (?, ?, ?, ?, ?)");
+        $ms = (int)round($now * 1000);
+        $pdo->beginTransaction();
+        foreach ($rawLines as [$n, $line]) {
+            $insertRaw->execute([$deviceId, $bootId, $n, $ms, $line]);
+            $rawSaved += $insertRaw->rowCount();
+        }
+        $pdo->commit();
+        if (random_int(1, 50) === 1) {
+            $pdo->prepare('DELETE FROM c7_raw_lines WHERE received_ms < ?')->execute([$ms - C7_RAW_KEEP_SECONDS * 1000]);
+        }
+    }
+
+    // Tell the board what collect.html wants. A pending command is handed out once.
+    $collect = c7_collect_wanted($pdo, $deviceId);
+    $cmd = null;
+    $getCmd = $pdo->prepare('SELECT cmd FROM c7_collect_ctl WHERE device_id = ? AND cmd IS NOT NULL');
+    $getCmd->execute([$deviceId]);
+    $pending = $getCmd->fetchColumn();
+    if ($pending !== false) {
+        $clear = $pdo->prepare('UPDATE c7_collect_ctl SET cmd = NULL WHERE device_id = ? AND cmd = ?');
+        $clear->execute([$deviceId, $pending]);
+        if ($clear->rowCount() === 1) $cmd = $pending;   // another request already took it otherwise
+    }
 } catch (Throwable $e) {
     if ($pdo->inTransaction()) $pdo->rollBack();
     error_log('C7 ingest: ' . $e->getMessage());
@@ -175,4 +227,9 @@ c7_json(200, [
     'duplicates' => count($rows) - $saved,
     'skipped_invalid' => count($samples) - count($rows) - count($rejected),
     'rejected'   => $rejected,
+    'raw_received' => count($rawLines),
+    'raw_saved'  => $rawSaved,
+    // The firmware looks for these exact texts: "collect":1 and "cmd":"z"
+    'collect'    => $collect ? 1 : 0,
+    'cmd'        => $cmd,
 ]);

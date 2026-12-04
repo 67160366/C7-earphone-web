@@ -198,23 +198,73 @@ export function gy521(o = {}) {
   });
 }
 
-// ---------- TP4056 USB-C charger with protection (DW01 + 8205), about 28 x 17 mm ----------
+// ---------- TP4056 USB-C charger with protection (DW01 + 8205A), about 28 x 17 mm ----------
+// Laid out from a photo of the user's board (chip printed CSM4056T, a TP4056 clone). On the real board the
+// USB-C socket is at the top and the pads run along the bottom: OUT-, B-, B+, OUT+. The model keeps the same
+// board turned a quarter turn (USB-C at -x, pads at +x), so P(px, py) maps photo coordinates (cm from the
+// board centre, px right, py up) onto the model.
+// o.rprog = the code printed on R3, the charge-current resistor on the PROG pin (stock '122' = 1.2 kOhm = 1 A).
+const P = (px, py) => [-py, px];
+const RPROG = P(-0.6, 0.35);
 export function tp4056(o = {}) {
   const pads = [['OUT+', 0.62], ['B+', 0.22], ['B-', -0.22], ['OUT-', -0.62]];
+  const code = painter(0.16, 0.08, '#151618');
+  code.text(o.rprog ?? '122', 0, 0, 0.055, { color: '#e8e8e8', weight: 600, rot: 90 });
+  // passives seen on the photo: [name, px, py, vertical on the photo, label dx, label dy (photo cm)]
+  const passives = [['R4', -0.35, 0.55, 0, -0.27, 0], ['C3', 0.1, 0.55, 0, 0.25, 0], ['R2', 0.5, 0.35, 1, 0.12, 0.14], ['R1', 0.5, 0, 1, 0.1, -0.16],
+    ['C4', -0.6, 0.05, 1, -0.17, 0], ['R6', -0.4, -0.35, 0, 0, 0.13], ['C2', 0.05, -0.35, 0, -0.22, 0], ['R5', 0.55, -0.35, 0, 0, 0.13], ['R8', 0.62, 0.85, 1, -0.15, 0]];
   return board({
     bare: o.bare,
     w: 2.8, h: 1.7, r: 0.06, base: '#1b55a6',
-    pins: pads.map(([n, py]) => ({ k: n, x: 1.2, y: py, hdr: false, z: 0.01, lx: 0.5 })),
+    pins: [...pads.map(([n, py]) => ({ k: n, x: 1.2, y: py, hdr: false, z: 0.01, lx: 0.5 })), { k: 'RPROG', n: null, x: RPROG[0], y: RPROG[1], hdr: false, z: 0.05 }],
     draw(p) {
       for (const [n, py] of pads) { p.pad(1.2, py, 0.11, 0.05); p.text(n, 1.02, py, 0.1, { align: 'right' }); }
-      p.text('TP4056', -0.1, -0.66, 0.1); p.text('IN+', -0.62, 0.68, 0.08); p.text('IN-', -0.62, -0.68, 0.08);
+      // the two square input pads beside the USB-C socket (IN- left, IN+ right on the photo)
+      for (const [px, n] of [[-0.62, 'IN-'], [0.62, 'IN+']]) { const [x, y] = P(px, 1.05); p.rect(x, y, 0.2, 0.2, '#d6ad52'); p.text(n, x + 0.24, y, 0.07, { rot: 90 }); }
+      for (const [n, px, py, , dx, dy] of passives) { const [x, y] = P(px + dx, py + dy); p.text(n, x, y, 0.065, { rot: 90 }); }
+      const t = (s, px, py, size = 0.07) => { const [x, y] = P(px, py); p.text(s, x, y, size, { rot: 90 }); };
+      t('R3', -0.6, 0.55); t('U1', -0.32, -0.06); t('C1', 0.05, -0.03); t('U3', -0.25, -0.42); t('U2', 0.38, -0.42);
+      // R3 footprint: two pads along the photo's vertical
+      for (const s of [-1, 1]) { const [x, y] = P(-0.6, 0.35 + s * 0.1); p.rect(x, y, 0.05, 0.1, '#d6ad52'); }
     },
     parts(add) {
-      add([0.74, 0.9, 0.32], M.can, -1.08, 0);
-      add([0.5, 0.4, 0.14], M.chip, 0.0, 0.2); add([0.3, 0.16, 0.1], M.chip, 0.35, -0.3); add([0.3, 0.44, 0.1], M.chip, -0.2, -0.3);
-      add([0.1, 0.16, 0.06], M.ledR, -0.5, 0.42); add([0.1, 0.16, 0.06], M.ledB, -0.5, -0.1);
+      const at = (px, py) => P(px, py);
+      add([0.74, 0.9, 0.32], M.can, ...at(0, 1.0));                                         // USB-C
+      const [ux, uy] = at(-0.05, 0.25); add([0.55, 0.45, 0.14], M.chip, ux, uy);              // U1 CSM4056T
+      for (let i = 0; i < 4; i++) for (const s of [-1, 1]) add([0.04, 0.1, 0.03], M.solder, ux - 0.19 + i * 0.127, uy + s * 0.27);
+      const [u3x, u3y] = at(-0.25, -0.62); add([0.3, 0.45, 0.1], M.chip, u3x, u3y);           // U3 8205A
+      const [u2x, u2y] = at(0.38, -0.62); add([0.28, 0.17, 0.1], M.chip, u2x, u2y);           // U2 DW01
+      add([0.12, 0.2, 0.08], M.pass, ...at(0.05, -0.15));                                    // C1
+      for (const [, px, py, vert] of passives) add(vert ? [0.16, 0.08, 0.045] : [0.08, 0.16, 0.045], py > 0.7 ? M.chip : (vert ? M.chip : M.pass), ...at(px, py));
+      add([0.2, 0.1, 0.06], M.ledR, ...at(0.72, 0.45)); add([0.2, 0.1, 0.06], M.ledB, ...at(0.72, 0.1));
+      // R3, the one resistor to change
+      add([0.16, 0.08, 0.045], M.chip, RPROG[0], RPROG[1]);
+      add(new THREE.PlaneGeometry(0.16, 0.08), std({ map: texture(code.canvas), roughness: 0.5 }), RPROG[0], RPROG[1], 0.046);
+      for (const s of [-1, 1]) add([0.03, 0.08, 0.04], M.solder, RPROG[0] + s * 0.095, RPROG[1]);
     },
   });
+}
+
+// ---------- electrolytic capacitor (radial), lying on its side ----------
+// Body along +x from x = 0 to l, both leads leave the x = 0 end, 2.5 mm apart: '+' at +y, '-' at -y.
+// The light stripe with minus signs is on the -y side, over the minus lead. Size from the user's photo: about 6.3 x 11 mm.
+export function capacitor(o = {}) {
+  const d = o.d ?? 0.63, l = o.l ?? 1.1, r = d / 2, g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(r, r, l, 32).rotateZ(-Math.PI / 2), std({ color: 0x1f5a4c, roughness: 0.35, metalness: 0.1 }));
+  body.position.x = l / 2; g.add(body);
+  const stripe = new THREE.Mesh(new THREE.CylinderGeometry(r + 0.003, r + 0.003, l * 0.97, 32, 1, true, Math.PI / 2 - 0.55, 1.1).rotateZ(-Math.PI / 2), std({ color: 0xa9b3ae, roughness: 0.45, side: THREE.DoubleSide }));
+  stripe.position.x = l / 2; g.add(stripe);
+  const mark = std({ color: 0x1f5a4c, roughness: 0.4 });
+  for (let i = 0; i < 4; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.01, 0.035), mark); m.position.set(0.18 + i * 0.25, -r - 0.004, 0); g.add(m); }
+  const top = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.9, r * 0.9, 0.015, 32).rotateZ(-Math.PI / 2), M.can); top.position.x = l + 0.008; g.add(top);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.85, r * 0.85, 0.02, 32).rotateZ(-Math.PI / 2), M.plastic); base.position.x = -0.008; g.add(base);
+  g.traverse((m) => { if (m.isMesh) m.castShadow = true; });
+  return { group: g, d, l, leads: { '+': new THREE.Vector3(-0.01, 0.125, 0), '-': new THREE.Vector3(-0.01, -0.125, 0) } };
+}
+// a lead wire through the given points (cm), for bending the capacitor's legs onto pads
+export function leadWire(points, r = 0.024) {
+  const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(points, false, 'centripetal'), Math.max(16, points.length * 10), r, 6), M.solder);
+  m.castShadow = true; return m;
 }
 
 // ---------- MT3608 step-up module (set to 5.0 V with the trimmer), about 36 x 17 mm ----------

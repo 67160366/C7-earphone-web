@@ -19,6 +19,11 @@
         </div>
         <div class="wrap toolbar">
             <button id="connect" class="btn btn-primary btn-sm" type="button">เชื่อมต่อ USB</button>
+            <span id="wifiBox" class="wifi-box" hidden>
+                <label class="sr-only" for="wifiDevice">หูฟังที่ส่งผ่าน Wi-Fi</label>
+                <select id="wifiDevice"></select>
+                <button id="connectWifi" class="btn btn-sm" type="button" title="รับค่าดิบที่หูฟังส่งผ่าน Wi-Fi มาที่เซิร์ฟเวอร์นี้">เชื่อมต่อ Wi-Fi</button>
+            </span>
             <button id="disconnect" class="btn btn-sm" type="button">ตัดการเชื่อมต่อ</button>
             <span class="sep" aria-hidden="true"></span>
             <button id="streamOn" class="btn btn-sm" type="button" title="ส่ง r ให้บอร์ดส่งค่าดิบ 50 Hz">เริ่มส่งค่าดิบ <kbd>r</kbd></button>
@@ -51,10 +56,12 @@
                     <div><dt>อายุค่า ซ้าย / ขวา / C7</dt><dd id="kAge">–</dd></div>
                     <div><dt>δ ซ้าย-ขวา หลังจัดแนว</dt><dd id="kLr">–</dd></div>
                 </dl>
-                <h3 class="sub-h">สาย USB</h3>
+                <h3 class="sub-h" id="linkHead">สาย USB</h3>
                 <dl class="kv num">
                     <div><dt>บรรทัดค่าดิบต่อวินาที</dt><dd id="kRate">–</dd></div>
                     <div><dt>บรรทัดที่หาย</dt><dd id="kLost">–</dd></div>
+                    <div title="เวลาของบอร์ด (t_ms) ระหว่างบรรทัดติดกันห่างเกิน 100 ms = ช่วงที่ไม่มีข้อมูล แม้ลำดับบรรทัดไม่หาย"><dt>ช่วงเวลาที่ขาด</dt><dd id="kGap">–</dd></div>
+                    <div id="kDelayRow" style="display:none" title="ทาง Wi-Fi ข้อมูลมาเป็นชุด หน้านี้จึงพักไว้แล้วเล่นตามเวลาของบอร์ด ให้ภาพลื่น ค่านี้คือเวลาที่ภาพช้ากว่าการขยับจริง"><dt>หน่วงแสดงผล (Wi-Fi)</dt><dd id="kDelay">–</dd></div>
                     <div><dt>บรรทัดที่อ่านไม่ได้</dt><dd id="kBad">–</dd></div>
                     <div><dt>รูปแบบ / I2C</dt><dd id="kHeader">–</dd></div>
                     <div><dt>boot_id / calibration_id</dt><dd id="kBoot">–</dd></div>

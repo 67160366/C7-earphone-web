@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { OrbitControls } from './vendor/three/OrbitControls.js';
 import { GLTFLoader } from './vendor/three/GLTFLoader.js';
 import { DIM, MAT, STRIP_WIDTHS, buildHeadphone, buildEarPod, buildC7Brace, disposeGroup } from './wiring-models.js';
-import { bno085, esp32, gy521, tp4056, mt3608, lipo, slideSwitch, qwiicAdapter } from './wiring-boards.js';
+import { bno085, esp32, gy521, tp4056, mt3608, lipo, slideSwitch, qwiicAdapter, capacitor, leadWire } from './wiring-boards.js';
 import { C7 as C7_LAYOUT, BOARD as BOARD_MM, EAR_CABLE } from './structure-layout.js';
 
 const $ = (id) => document.getElementById(id);
@@ -99,6 +99,12 @@ function fillBox(box) {
     g.position.set(p.at[0] / 10, p.at[1] / 10, 0.13 + C7_LAYOUT.floor / 10 + (p.at[2] + BOARD_MM[p.kind].t / 2) / 10); g.rotation.z = p.turn * Math.PI / 2;
     g.traverse((o) => { o.userData.part = part; }); g.visible = st.xray; box.add(g); innards.push(g);
   }
+  // the 470 uF capacitor has no board: it lies along y with its leads towards +y and its stripe towards +x
+  // (structure-layout.js puts its minus lead at the larger x)
+  const cb = C7_LAYOUT.parts.find((p) => p.id === 'cap').box, cap = capacitor({ d: (cb[3] - cb[0]) / 10 * 0.97, l: (cb[4] - cb[1]) / 10 * 0.92 });
+  cap.group.rotation.z = -Math.PI / 2; cap.group.scale.y = -1;
+  cap.group.position.set((cb[0] + cb[3]) / 20, cb[4] / 10, 0.13 + C7_LAYOUT.floor / 10 + cap.d / 2);
+  cap.group.traverse((o) => { o.userData.part = 'cap'; }); cap.group.visible = st.xray; box.add(cap.group); innards.push(cap.group);
 }
 function applyXray() {
   for (const [m, a] of [[MAT.pod, 0.22], [MAT.lid, 0.12]]) { m.transparent = st.xray; m.opacity = st.xray ? a : 1; m.depthWrite = !st.xray; m.needsUpdate = true; }
@@ -261,7 +267,7 @@ const BOARDS = {
   J2: [qwiicAdapter, 4.9, 5.3, 'hub', 'Qwiic Adapter 2 · จุดแยก', 1.6, 'Adapter 2'],
   GY: [gy521, 4.9, 1.6, 'mpu', 'GY-521 MPU6050 · 0x68', -1.2, 'MPU6050'],
   BAT: [lipo, -5.6, -5.4, 'bat', 'แบต LiPo 3.7V', -2.2, 'LiPo'],
-  TP: [tp4056, -1.2, -5.9, 'tp', 'TP4056 ชาร์จ USB-C', -1.25, 'TP4056'],
+  TP: [() => tp4056({ rprog: '302' }), -1.2, -5.9, 'tp', 'TP4056 ชาร์จ USB-C', -1.25, 'TP4056'],
   SW: [slideSwitch, 2.2, -4.2, 'sw', 'สวิตช์เปิด/ปิด', 0.85, 'สวิตช์'],
   MT: [mt3608, 5.5, -5.9, 'mt', 'MT3608 บูสต์เป็น 5V', -1.25, 'MT3608'],
 };
@@ -292,6 +298,24 @@ function buildBench() {
       pinLabels.push({ sprite: sp, key: id + '.' + l.k });
     }
   }
+  // the 470 uF capacitor under the MT3608 with its legs bent up onto VOUT+ / VOUT-, and where R3 sits on the TP4056
+  const cap = capacitor(), mt = BOARDS.MT, x0 = mt[1] + 1.8, y0 = mt[2] - 1.55, top = 0.08;
+  cap.group.rotation.z = Math.PI; cap.group.position.set(x0, y0, 0.1); bench.add(cap.group);
+  const legs = [];
+  for (const [k, pin, lift] of [['+', 'MT.VOUT+', 0.5], ['-', 'MT.VOUT-', 0.25]]) {
+    const e = cap.leads[k].clone().applyEuler(cap.group.rotation).add(cap.group.position), pad = pinPos[pin];
+    const leg = leadWire([e, e.clone().add(V(0.25, 0, 0)), V(pad.x + 0.2, pad.y - 0.15, top + lift), V(pad.x + 0.02, pad.y, top + 0.04)]);
+    bench.add(leg); legs.push(leg);
+  }
+  for (const o of [cap.group, ...legs]) o.traverse((m) => { m.userData.part = 'cap'; if (m.isMesh) pickables.push(m); });
+  const ct = textSprite('ตัวเก็บประจุ 470 µF คร่อม VOUT', '#ffffff', 0.24); ct.position.set(x0 - 0.2, y0 - 0.65, 0.4); bench.add(ct);
+  const r3 = pinPos['TP.RPROG'], rt = textSprite('R3: 122 → 302 (3 kΩ)', '#e6d4ff', 0.22), at = V(BOARDS.TP[1] - 0.6, BOARDS.TP[2] - 1.85, 0.5);
+  rt.position.copy(at); bench.add(rt);
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(0.17, 0.014, 8, 40), new THREE.MeshBasicMaterial({ color: 0xb98cf0 }));
+  ring.position.copy(r3).add(V(0, 0, 0.02)); ring.userData.part = 'r3'; bench.add(ring); pickables.push(ring);
+  const ln = new THREE.Line(new THREE.BufferGeometry().setFromPoints([at.clone().add(V(0, 0.12, 0)), r3.clone().add(V(0, -0.17, 0.02))]), new THREE.LineBasicMaterial({ color: 0xb98cf0, depthTest: false }));
+  ln.renderOrder = 7; bench.add(ln);
+  for (const t of [rt, ct]) { t.material.depthTest = false; t.renderOrder = 6; }
 }
 // Every real cable, then its conductors. One connector per pin: the split to several sensors happens on the
 // copper of the Qwiic Adapter boards, never by putting two wires on one ESP32 pin.
@@ -529,6 +553,8 @@ const INFO = {
   cLink: ['สาย Adapter 1 → Adapter 2', ['สาย Qwiic 5 ซม. หัว JST-SH 4 ขาตัวเมียทั้งสองปลาย', 'เสียบช่องขวาของ Adapter 1 กับช่องซ้ายของ Adapter 2']],
   cL: ['สาย Adapter 1 → BNO085 ซ้าย', ['สาย Flexible Qwiic 20 ซม. เส้นเดียว จากช่องซ้ายของ Adapter 1 ออกทางร่องผนังบน ขึ้นไปตลับหูซ้าย', 'เสียบช่อง STEMMA QT ของ BNO085 ช่องใดก็ได้']],
   cR: ['สาย Adapter 2 → BNO085 ขวา', ['สาย Flexible Qwiic 20 ซม. เส้นเดียว จากช่องขวาของ Adapter 2 ออกทางร่องผนังบน ขึ้นไปตลับหูขวา', 'เสียบช่อง STEMMA QT ของ BNO085 ช่องใดก็ได้']],
+  cap: ['ตัวเก็บประจุ 470 µF', ['บัดกรีขาตรงเข้าแผ่น VOUT+ (ขายาว) และ VOUT- (ขาฝั่งแถบสี) ของ MT3608 คร่อมทางไฟ 5 V ไป ESP32', 'กันไฟตกตอน Wi-Fi ส่งข้อมูล ในกล่องวางนอนบนพื้นระหว่างแบตกับ TP4056', 'ดูทีละขั้นที่หน้าวงจรแบต (battery.html)']],
+  r3: ['R3 บน TP4056 (ตัวต้านทานตั้งกระแสชาร์จ)', ['ตัวติดผิวทางซ้ายของชิป CSM4056T เมื่อหันช่อง USB-C ขึ้นด้านบน เดิมเขียน 122 (1.2 kΩ ชาร์จ 1 A)', 'เปลี่ยนเป็น 302 (3 kΩ) ให้ชาร์จที่ 400 mA', 'ดูทีละขั้นที่หน้าวงจรแบต (battery.html)']],
   cAddr: ['สายตั้งที่อยู่ BNO085 ขวา', ['บัดกรีสายสั้นจากขา 3Vo ไปขา DI บนบอร์ดเดียวกัน ให้ที่อยู่เป็น 0x4B']],
   cBat: ['สายวงจรแบต', ['สายไฟอ่อนบัดกรีที่แผ่น TP4056, MT3608 และสวิตช์', 'ปลายที่เข้า ESP32 (VIN, GND) ใช้สายจัมเปอร์ตัวเมียตัดปลายหนึ่งแล้วบัดกรีกับ MT3608', 'ดูลำดับในการ์ด "วิธีต่อแบต"']],
   bnoL: ['BNO085 ซ้าย (Adafruit #4754)', ['ที่อยู่ I2C 0x4A: ขา DI ปล่อยว่าง', 'ต่อด้วยสาย Qwiic เสียบช่อง STEMMA QT ช่องใดก็ได้ (2 ช่องต่อถึงกัน)', 'ขาแถวบนและล่างไม่ต้องบัดกรี']],

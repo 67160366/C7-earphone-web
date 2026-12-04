@@ -1,5 +1,5 @@
 -- ============================================================================
--- C7 WiFi path: 1 device -> many readings (MySQL / MariaDB)
+-- C7 WiFi path: 1 device -> many readings + raw lines for collect.html (MySQL / MariaDB)
 -- ใช้กับ api/ingest.php และ api/devices.php อธิบายใน docs/WIFI.md
 -- ingest.php สร้างตารางให้เองตอนรับข้อมูลครั้งแรก ไฟล์นี้ไว้สร้างเองผ่าน phpMyAdmin ถ้าต้องการ
 -- (คนละชุดกับ db_init.sql ซึ่งเป็นตาราง posture_logs ของหน้า dev)
@@ -37,4 +37,25 @@ CREATE TABLE IF NOT EXISTS c7_readings (
     UNIQUE KEY uq_c7_readings_sample (device_id, boot_id, seq),
     KEY ix_c7_readings_time (device_id, recorded_at),
     CONSTRAINT fk_c7_readings_device FOREIGN KEY (device_id) REFERENCES c7_devices (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+-- เก็บข้อมูลผ่าน Wi-Fi (collect.html): บรรทัดที่บอร์ดส่งต่อจาก USB ในโหมดเก็บข้อมูล เก็บไว้ 24 ชั่วโมง
+CREATE TABLE IF NOT EXISTS c7_raw_lines (
+    id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,
+    device_id INT UNSIGNED NOT NULL COMMENT 'c7_devices.id',
+    boot_id INT UNSIGNED NOT NULL COMMENT 'เลขสุ่มของการเปิดเครื่องครั้งนั้น',
+    rseq INT UNSIGNED NOT NULL COMMENT 'ลำดับบรรทัดที่ส่งผ่าน Wi-Fi นับจากเปิดเครื่อง',
+    received_ms BIGINT UNSIGNED NOT NULL COMMENT 'เวลาที่เซิร์ฟเวอร์รับ (unix ms)',
+    content TEXT NOT NULL COMMENT 'บรรทัด H / D / JSON / [ESP-LOG] แบบเดียวกับทาง USB',
+    UNIQUE KEY uq_c7_raw_lines_line (device_id, boot_id, rseq),
+    KEY ix_c7_raw_lines_time (received_ms),
+    CONSTRAINT fk_c7_raw_lines_device FOREIGN KEY (device_id) REFERENCES c7_devices (id) ON DELETE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS c7_collect_ctl (
+    device_id INT UNSIGNED NOT NULL PRIMARY KEY COMMENT 'c7_devices.id',
+    want TINYINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '1 = หน้าเก็บข้อมูลขอค่าดิบ',
+    page_seen INT UNSIGNED NOT NULL DEFAULT 0 COMMENT 'unix time ที่หน้าเก็บข้อมูลอ่านล่าสุด (หยุดอ่าน 30 วินาที = บอกบอร์ดให้หยุด)',
+    cmd VARCHAR(8) NULL COMMENT 'คำสั่งรอส่งให้บอร์ดครั้งเดียว เช่น z = ตั้งศูนย์',
+    CONSTRAINT fk_c7_collect_ctl_device FOREIGN KEY (device_id) REFERENCES c7_devices (id) ON DELETE CASCADE
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;

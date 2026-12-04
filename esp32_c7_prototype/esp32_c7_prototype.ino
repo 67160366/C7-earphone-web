@@ -7,6 +7,7 @@
 #include <DNSServer.h>
 #include <Preferences.h>
 #include <esp_system.h>
+#include <freertos/ringbuf.h>
 
 // ============================================================================
 // C7-BIOSYNC // USB SERIAL PROTOCOL v2 (HARDWARE WIRE + SAFE 32B SHTP DRIVER)
@@ -488,9 +489,14 @@ uint32_t mpuReads  = 0;
 uint32_t lineSnapQL = 0, lineSnapQR = 0, lineSnapC7 = 0;
 uint32_t rateSnap[8] = {0, 0, 0, 0, 0, 0, 0, 0};
 
+// ส่งบรรทัดเดียวกับที่พิมพ์ออก USB ไปเซิร์ฟเวอร์ด้วย เฉพาะตอนหน้าเก็บข้อมูลสั่งเก็บผ่าน Wi-Fi (ดู netTap ด้านล่าง)
+void netTap(const String &line);
+
 void logStep(const String &msg) {
-  Serial.println("[ESP-LOG] " + msg);
+  const String line = "[ESP-LOG] " + msg;
+  Serial.println(line);
   Serial.flush();
+  netTap(line);
 }
 
 const char *busName(TwoWire *bus) {
@@ -1018,6 +1024,7 @@ void printCollectHeader() {
   h += ",right=" + String(hasRightEar ? 1 : 0);
   h += ",c7=" + String(hasC7Mpu ? 1 : 0);
   Serial.println(h);
+  netTap(h);
 }
 
 void setCollectMode(bool on) {
@@ -1101,6 +1108,7 @@ void sendCollectLine(unsigned long nowMs, bool leftFresh, bool rightFresh, bool 
   }
 
   Serial.println(line);
+  netTap(line);
   collectLines++;
 }
 
@@ -1147,7 +1155,7 @@ String earAccuracyText(SafeBNO085 &bno) {
 // - ต่อ Wi-Fi ได้แล้ว: เก็บตัวอย่างทุก cfgPeriodMs ลงคิว แล้ว task แยก (core 0) POST เป็นชุดทุก 1 วินาที
 //   ไปที่ api/ingest.php การส่งไม่บล็อกการอ่านเซ็นเซอร์ใน loop() และ USB ยังส่ง JSON v2 เหมือนเดิม
 // ============================================================================
-const char *FIRMWARE_TAG    = "c7-wifi-2";
+const char *FIRMWARE_TAG    = "c7-wifi-5";
 const char *NET_DEFAULT_URL = "http://192.168.137.1:8090/api/ingest.php"; // เครื่องนี้ผ่าน Mobile hotspot ของ Windows (แก้ได้ในหน้าตั้งค่า)
 const char *NET_AP_PASSWORD = "c7setup1";                // รหัสของ Wi-Fi โหมดตั้งค่า (อย่างน้อย 8 ตัว)
 const unsigned long NET_CONNECT_TIMEOUT_MS = 20000;      // ต่อ Wi-Fi ไม่ได้ภายในเวลานี้ -> โหมดตั้งค่า
@@ -1162,6 +1170,13 @@ const int           NET_QUEUE_LEN          = 64;
 const int           NET_BATCH_MAX          = 25;
 const int           NET_SLOTS              = 3;          // จำนวน Wi-Fi ที่จำได้
 const int           NET_LIST_MAX           = 15;         // จำนวน Wi-Fi ที่แสดงในหน้าตั้งค่า
+// เก็บข้อมูลผ่าน Wi-Fi: หน้า collect.html สั่งผ่านเซิร์ฟเวอร์ บอร์ดส่งบรรทัด H / D / JSON / [ESP-LOG] ชุดเดียวกับทาง USB
+const unsigned long NET_RAW_POST_MS        = 500;        // ระหว่างเก็บข้อมูลผ่าน Wi-Fi POST ทุก 0.5 วินาที
+const unsigned long NET_POLL_MS            = 2000;       // ไม่มีอะไรจะส่งนานเท่านี้ก็ POST เปล่า เพื่อรับคำสั่งจากเซิร์ฟเวอร์
+const size_t        NET_RAW_LINE_MAX       = 1000;       // ยาวกว่านี้ถูกตัด (บรรทัด D ยาวสุดราว 235, JSON ราว 450 ตัวอักษร)
+const size_t        NET_RAW_RING_BYTES     = 49152;      // ที่พักบรรทัดระหว่าง loop กับ task ส่งข้อมูล (~4 วินาทีที่ 50 Hz; 64 KB ทำให้ heap เหลือไม่พอสร้าง body)
+const int           NET_RAW_POST_LINES     = 500;        // ingest.php รับไม่เกิน 600 บรรทัดต่อครั้ง
+const size_t        NET_RAW_PART_MAX       = 12000;      // ส่ง/ส่งซ้ำได้ไม่เกินเท่านี้ต่อ POST เกินแล้วบรรทัดใหม่ค้างในที่พัก เต็มแล้วถูกทิ้ง (หน้าเว็บเห็นเป็น seq หาย)
 
 const int NET_IDLE = 0, NET_CONNECTING = 1, NET_ONLINE = 2, NET_PORTAL = 3;
 
@@ -1202,6 +1217,36 @@ unsigned long     bootPressStartMs = 0;
 bool              bootHoldHandled  = false;
 bool              netPicking       = false;  // กำลังสแกนเพื่อเลือกวงที่บันทึกไว้
 uint8_t           netTriedMask     = 0;      // ช่องที่ลองต่อไปแล้วในรอบนี้
+
+RingbufHandle_t   netRawRing       = nullptr;  // บรรทัดยาวไม่เท่ากัน จึงใช้ ring buffer ของ ESP-IDF แทน queue
+volatile bool     netRemoteWant    = false;  // เซิร์ฟเวอร์ตอบว่าหน้าเก็บข้อมูลต้องการค่าดิบ (task ส่งข้อมูลเขียน, loop อ่าน)
+volatile char     netRemoteCmd     = 0;      // คำสั่งจากหน้าเก็บข้อมูล ('z' = ตั้งศูนย์) loop ทำแล้วล้าง
+bool              remoteCollect    = false;  // loop เปิดโหมดเก็บข้อมูลเพราะเซิร์ฟเวอร์สั่ง
+volatile uint32_t netRawSent       = 0;      // บรรทัดที่เซิร์ฟเวอร์ตอบ 200
+volatile uint32_t netRawDrop       = 0;      // บรรทัดที่คิวเต็ม (ทิ้ง)
+volatile uint32_t netPostMaxMs     = 0;      // POST ที่นานที่สุดตั้งแต่ log NET ครั้งก่อน (ms)
+volatile uint32_t netSkipOffline   = 0;      // รอบที่ไม่ได้ POST เพราะ Wi-Fi ไม่ได้ต่ออยู่
+volatile uint32_t netNoMem         = 0;      // รอบที่ไม่ได้ POST เพราะจองหน่วยความจำสำหรับ body ไม่ได้
+volatile uint32_t netRawRejected   = 0;      // บรรทัดที่ทิ้งเพราะเซิร์ฟเวอร์ตอบ 4xx (ส่งซ้ำก็ไม่ผ่าน)
+
+void netTap(const String &line) {
+  if (!remoteCollect || !collectMode || !netRawRing) return;
+  const size_t n = min(NET_RAW_LINE_MAX, (size_t)line.length());
+  if (n == 0) return;
+  if (xRingbufferSend(netRawRing, line.c_str(), n, 0) != pdTRUE) netRawDrop++;
+}
+
+// ใส่ข้อความ n ไบต์เป็น JSON string (บรรทัด log อาจมี " หรือ \)
+void appendJsonString(String &out, const char *s, size_t n) {
+  out += '"';
+  for (size_t i = 0; i < n; i++) {
+    const char c = s[i];
+    if (c == '"' || c == '\\') { out += '\\'; out += c; }
+    else if ((uint8_t)c < 0x20 || (uint8_t)c >= 0x7F) out += (uint8_t)c < 0x20 ? ' ' : '?';   // JSON ต้องเป็น UTF-8 ถูกต้อง: ตัดไบต์นอก ASCII ทิ้ง
+    else out += c;
+  }
+  out += '"';
+}
 
 String htmlEscape(const String &in) {
   String out;
@@ -1557,17 +1602,44 @@ void netUploadTask(void *arg) {
   tls.setInsecure();        // ไม่ตรวจใบรับรองของเซิร์ฟเวอร์ (ต้นแบบ) ข้อมูลยังเข้ารหัสระหว่างทาง
   http.setReuse(true);      // ใช้การเชื่อมต่อเดิมซ้ำ ไม่ต้องเริ่ม TLS ใหม่ทุกวินาที
   const bool https = cfgUrl.startsWith("https://");
+  // ค่าดิบที่รอส่ง เก็บไว้ส่งซ้ำจนเซิร์ฟเวอร์ตอบ 200 (ต่างจากตัวอย่างปกติที่ส่งไม่สำเร็จก็ทิ้ง)
+  String   rawPart;           // บรรทัดที่รอส่ง เป็น JSON string คั่นด้วย , แล้ว
+  rawPart.reserve(NET_RAW_PART_MAX + 2 * NET_RAW_LINE_MAX + 16);
+  int      rawCount = 0;
+  uint32_t rawFirst = 0;      // ลำดับของบรรทัดแรกใน rawPart นับจากเปิดเครื่อง (ต่อเนื่อง ไม่มีช่องว่าง)
+  uint32_t rawNext  = 0;
+  unsigned long lastPostMs = 0;
 
   for (;;) {
-    vTaskDelay(pdMS_TO_TICKS(NET_POST_INTERVAL_MS));
-    if (netState != NET_ONLINE || WiFi.status() != WL_CONNECTED || cfgUrl.length() == 0) continue;
+    vTaskDelay(pdMS_TO_TICKS((netRemoteWant || rawCount) ? NET_RAW_POST_MS : NET_POST_INTERVAL_MS));
+    if (netState != NET_ONLINE || WiFi.status() != WL_CONNECTED || cfgUrl.length() == 0) {
+      if (netState == NET_ONLINE) netSkipOffline++;
+      continue;
+    }
 
     int n = 0;
     while (n < NET_BATCH_MAX && xQueueReceive(netQueue, &batch[n], 0) == pdTRUE) n++;
-    if (n == 0) continue;
+    if (rawCount == 0) rawFirst = rawNext;
+    while (netRawRing && rawPart.length() < NET_RAW_PART_MAX && rawCount < NET_RAW_POST_LINES) {
+      size_t len = 0;
+      char *item = (char *)xRingbufferReceive(netRawRing, &len, 0);
+      if (!item) break;
+      if (rawCount) rawPart += ',';
+      appendJsonString(rawPart, item, len);
+      vRingbufferReturnItem(netRawRing, item);
+      rawCount++;
+      rawNext++;
+    }
+    if (n == 0 && rawCount == 0 && millis() - lastPostMs < NET_POLL_MS) continue;
+    lastPostMs = millis();
 
     String body;
-    body.reserve(220 + n * 170);
+    // String ที่ต่อไม่สำเร็จเพราะหน่วยความจำไม่พอจะได้ JSON ขาด ๆ (เซิร์ฟเวอร์ตอบ 400) จึงจองไว้ก่อน จองไม่ได้ = ข้ามรอบนี้
+    if (!body.reserve(400 + n * 190 + rawPart.length())) {
+      netNoMem++;
+      netFailCount += n;
+      continue;
+    }
     body = "{\"device_uid\":\"" + deviceUid + "\",\"firmware\":\"" + String(FIRMWARE_TAG) + "\"";
     if (cfgName.length()) body += ",\"name\":\"" + cfgName + "\"";
     body += ",\"boot_id\":" + String(bootId) + ",\"protocol_version\":2,\"geometry_id\":" + String(CVA_GEOMETRY_ID) + ",\"samples\":[";
@@ -1586,21 +1658,52 @@ void netUploadTask(void *arg) {
       }
       body += '}';
     }
-    body += "]}";
+    body += ']';
+    if (rawCount) {
+      body += ",\"raw_first\":" + String(rawFirst) + ",\"raw\":[";
+      body += rawPart;
+      body += ']';
+    }
+    body += '}';
+    if (body.length() < rawPart.length() + 120 || body[body.length() - 1] != '}') {   // ต่อไม่ครบ ไม่ส่ง JSON เสีย
+      netNoMem++;
+      netFailCount += n;
+      continue;
+    }
 
     int code = -1;
+    String reply;
     const bool began = https ? http.begin(tls, cfgUrl) : http.begin(plain, cfgUrl);
     if (began) {
       http.setConnectTimeout(5000);
       http.setTimeout(5000);
       http.addHeader("Content-Type", "application/json");
       http.addHeader("X-C7-Key", cfgKey);
+      const unsigned long postStart = millis();
       code = http.POST(body);
+      const uint32_t postMs = millis() - postStart;
+      if (postMs > netPostMaxMs) netPostMaxMs = postMs;
+      if (code == 200) reply = http.getString();
       http.end();
     }
     netLastCode = code;
-    if (code == 200) netSentCount += n;
-    else netFailCount += n;
+    if (code == 200) {
+      netSentCount += n;
+      netRawSent += rawCount;
+      rawCount = 0;
+      rawPart = "";
+      // คำตอบของ ingest.php: "collect":1 = หน้าเก็บข้อมูลรออยู่, "cmd":"z" = ตั้งศูนย์
+      netRemoteWant = reply.indexOf("\"collect\":1") >= 0;
+      if (reply.indexOf("\"cmd\":\"z\"") >= 0) netRemoteCmd = 'z';
+    } else if (code >= 400 && code < 500) {
+      // เซิร์ฟเวอร์ปฏิเสธเนื้อหา ส่งซ้ำก็ได้ผลเดิม ถ้าเก็บไว้ที่พักจะค้างจนบรรทัดใหม่ถูกทิ้งหมด จึงทิ้งชุดนี้
+      netFailCount += n;
+      netRawRejected += rawCount;
+      rawCount = 0;
+      rawPart = "";
+    } else {
+      netFailCount += n;   // ต่อไม่ได้ / หมดเวลา: ค่าดิบยังอยู่ใน rawPart ส่งซ้ำรอบหน้า
+    }
   }
 }
 
@@ -1618,6 +1721,7 @@ void netSetup() {
 
   WiFi.persistent(false);   // ค่า Wi-Fi เก็บใน NVS ของเราเอง ไม่ให้ไลบรารีเขียน flash ซ้ำ
   netQueue = xQueueCreate(NET_QUEUE_LEN, sizeof(NetSample));
+  netRawRing = xRingbufferCreate(NET_RAW_RING_BYTES, RINGBUF_TYPE_NOSPLIT);
 
   if (netSavedCount()) netStartStation();
   else netStartPortal("no Wi-Fi saved yet");
@@ -1703,7 +1807,32 @@ void netLoop(unsigned long nowMs, bool valid, bool leftFresh, bool rightFresh, b
     if (netState == NET_ONLINE) line += " ip=" + WiFi.localIP().toString() + " rssi=" + String(WiFi.RSSI()) + "dBm";
     line += " sent=" + String(netSentCount) + " fail=" + String(netFailCount) + " drop=" + String(netDropCount) +
             " http=" + String(netLastCode);
+    if (remoteCollect || netRawSent || netRawDrop)
+      line += " raw_sent=" + String(netRawSent) + " raw_drop=" + String(netRawDrop);
+    // ช่วยหาสาเหตุตอนข้อมูลขาด: POST นานสุดใน 10 วินาที, รอบที่ Wi-Fi ไม่ได้ต่อ, หน่วยความจำว่าง (ตอนนี้ / ต่ำสุด)
+    line += " post_max=" + String(netPostMaxMs) + "ms offline=" + String(netSkipOffline) +
+            " heap=" + String(ESP.getFreeHeap() / 1024) + "k/" + String(ESP.getMinFreeHeap() / 1024) + "k max_block=" +
+            String(ESP.getMaxAllocHeap() / 1024) + "k nomem=" + String(netNoMem) + " rejected=" + String(netRawRejected);
+    netPostMaxMs = 0;
     logStep(line);
+  }
+}
+
+// เปิด/ปิดโหมดเก็บข้อมูลตามที่เซิร์ฟเวอร์ตอบ และทำคำสั่งที่หน้าเก็บข้อมูลส่งมา (เรียกจาก loop เท่านั้น)
+void netApplyRemote() {
+  const bool want = netRemoteWant;
+  if (want != remoteCollect) {
+    remoteCollect = want;   // ตั้งก่อน setCollectMode ให้บรรทัด H แรกถูกส่งไปด้วย
+    logStep(want ? "NET collect page asked for raw data over Wi-Fi" : "NET collect page stopped raw data over Wi-Fi");
+    setCollectMode(want);
+  }
+  const char cmd = netRemoteCmd;
+  if (cmd) {
+    netRemoteCmd = 0;
+    if (cmd == 'z') {
+      logStep("Received Wi-Fi command 'z' -> re-zeroing");
+      autoZeroDone = false;
+    }
   }
 }
 
@@ -1721,7 +1850,7 @@ void setup() {
   Serial.println("\n============================================");
   Serial.println("🚀 C7-BIOSYNC PROTOCOL v2 (HARDWARE WIRE + SAFE 32B SHTP)");
   Serial.println("============================================");
-  logStep("STEP 1/6: Booting ESP32 (boot_id=" + String(bootId) + ")");
+  logStep("STEP 1/6: Booting ESP32 (boot_id=" + String(bootId) + ", reset_reason=" + String((int)esp_reset_reason()) + ")");  // 1 เปิดไฟ, 3 ซอฟต์แวร์, 4 panic, 5-7 watchdog, 9 brownout (ไฟตก)
 
   pinMode(HAPTIC_MOTOR_PIN, OUTPUT);
   digitalWrite(HAPTIC_MOTOR_PIN, LOW);
@@ -1840,6 +1969,7 @@ void loop() {
       else logStep("NET already in setup mode");
     }
   }
+  netApplyRemote();   // คำสั่งจากหน้าเก็บข้อมูลที่มาทาง Wi-Fi
 
   // 2. อ่านค่าจาก BNO085 ซ้าย(A)-ขวา(B) ทุก 15ms (~66 Hz) หรือทุกรอบ loop ในโหมดเก็บข้อมูล
   //    โหมดเก็บข้อมูลอ่านต่อได้ถึง 4 แพ็กเก็ต แม้แพ็กเก็ตนั้นมีแค่ accel/gyro ไม่มี quaternion
@@ -2047,6 +2177,7 @@ void loop() {
     jsonPayload += "}";
 
     Serial.println(jsonPayload);
+    netTap(jsonPayload);   // หน้าเก็บข้อมูลใช้ calibration_id ใน JSON ยืนยันการตั้งศูนย์
   }
 
   delay(collectMode ? 1 : 2);

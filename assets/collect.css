@@ -115,3 +115,8 @@ details.sub[open] { display: grid; gap: 10px; }
 @media (max-width: 560px) {
     .m-status .sensors { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Wi-Fi source picker in the toolbar */
+.wifi-box { display: inline-flex; align-items: center; gap: 8px; min-width: 0; max-width: 100%; }
+.wifi-box select { min-height: 36px; max-width: 240px; flex: 1 1 auto; }
+.wifi-box[hidden] { display: none; }

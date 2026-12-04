@@ -229,7 +229,9 @@
             this.serial = opts.serial !== undefined ? opts.serial : (root.navigator && root.navigator.serial) || null;
             this.state = 'idle';
             this.message = '';
-            this.port = null; this.reader = null; this.sim = null;
+            this.port = null; this.reader = null; this.sim = null; this.remote = null;
+            // Wi-Fi lines arrive in bursts (board POSTs every 0.5 s, page polls the server), so it waits longer.
+            this.staleMs = STALE_MS; this.zeroTimeoutMs = ZERO_TIMEOUT_MS;
             this.gen = 0; this.timer = null;
             this.lastValidAt = 0; this.lastPacketAt = 0; this.lastCollectAt = 0;
             this.bootId = null; this.calibrationId = null;
@@ -245,7 +247,9 @@
             this.busy = false; this._loop = null; this._writes = null;
         }
         get supported() { return !!this.serial; }
-        get connected() { return !!(this.port || this.sim); }
+        get connected() { return !!(this.port || this.sim || this.remote); }
+        /** 'usb' | 'wifi' | 'sim' | null */
+        get source() { return this.sim ? 'sim' : this.remote ? 'wifi' : this.port ? 'usb' : null; }
         get simulated() { return !!this.sim; }
 
         _set(state, message) {
@@ -334,6 +338,8 @@
             this.gen++;
             if (this.timer) { clearInterval(this.timer); this.timer = null; }
             if (this.sim) { this.sim.stop(); this.sim = null; }
+            if (this.remote) { this.remote.stop(); this.remote = null; }
+            this.staleMs = STALE_MS; this.zeroTimeoutMs = ZERO_TIMEOUT_MS;
             const reader = this.reader, port = this.port, loop = this._loop, writes = this._writes;
             this.reader = null; this.port = null; this._loop = null; this._writes = null;
             if (this.serial && this.serial.removeEventListener) this.serial.removeEventListener('disconnect', this._onSerialDisconnect);
@@ -366,12 +372,12 @@
         /** Periodic freshness check; exposed for tests. */
         tick() {
             const now = this.now();
-            if (this.pendingZero && now - this.pendingZero.started > ZERO_TIMEOUT_MS) this._finishZero(false, 'TIMEOUT');
+            if (this.pendingZero && now - this.pendingZero.started > this.zeroTimeoutMs) this._finishZero(false, 'TIMEOUT');
             if (!this.connected) return;
             const lastSeen = Math.max(this.liveAt, this.lastPacketAt);
-            if ((this.state === 'live' && now - this.liveAt > STALE_MS) || (this.state === 'waiting' && lastSeen && now - lastSeen > STALE_MS)) {
-                this._set('stale', 'สัญญาณจากหูฟังขาดหาย ตรวจสาย USB');
-            } else if (this.state === 'waiting' && !this.lastPacketAt && now - (this._waitSince || (this._waitSince = now)) > 4000) {
+            if ((this.state === 'live' && now - this.liveAt > this.staleMs) || (this.state === 'waiting' && lastSeen && now - lastSeen > this.staleMs)) {
+                this._set('stale', this.remote ? 'ไม่ได้รับข้อมูลผ่าน Wi-Fi ตรวจว่าหูฟังเปิดอยู่และต่อ Wi-Fi แล้ว' : 'สัญญาณจากหูฟังขาดหาย ตรวจสาย USB');
+            } else if (this.state === 'waiting' && !this.lastPacketAt && !this.remote && now - (this._waitSince || (this._waitSince = now)) > 4000) {
                 this._set('waiting', 'ยังไม่ได้รับข้อมูล ลองกดปุ่ม EN บนบอร์ด หรือถอดเสียบสายใหม่');
             }
         }
@@ -441,6 +447,7 @@
         /** Writes are queued so two commands never compete for the writer lock. Resolves true/false. */
         send(text) {
             if (this.sim) { this.sim.command(text); return Promise.resolve(true); }
+            if (this.remote) return Promise.resolve(this.remote.command(text)).catch(() => false);
             const port = this.port;
             if (!port || !port.writable) return Promise.resolve(false);
             const run = async () => {
@@ -492,6 +499,20 @@
         }
 
         checkAddresses() { return this.send('i\n'); }
+
+        /**
+         * Lines relayed over Wi-Fi (C7.Collect.RemoteSource: start(out), stop(), command(text) -> Promise<bool>).
+         * Same pipeline as USB; only the stale and zero timeouts are longer.
+         */
+        async startRemote(src, { staleMs = 3500, zeroTimeoutMs = 12000 } = {}) {
+            await this._teardown();
+            this.remote = src;
+            this.staleMs = staleMs; this.zeroTimeoutMs = zeroTimeoutMs;
+            this._resetSession();
+            this._set('waiting', 'เชื่อมต่อผ่าน Wi-Fi แล้ว กำลังรอข้อมูล');
+            this._startTimer();
+            src.start((line) => this.feed(line));
+        }
 
         /** Run a labelled simulator through the same pipeline. */
         async startSimulation(sim) {

@@ -38,6 +38,7 @@
   - Three.js และฟอนต์เก็บไว้ในเครื่องที่ `assets/vendor` และ `assets/fonts`
   - ห้ามเพิ่ม `package.json` หรือ dependency โดยไม่ได้ตกลงกันก่อน
 - ทาง Wi-Fi ([docs/WIFI.md](docs/WIFI.md)): รูปแบบ JSON ที่บอร์ดส่งอยู่ 2 ที่ คือ `netUploadTask()` ในเฟิร์มแวร์ และ `api/ingest.php` ถ้าเปลี่ยนต้องแก้ทั้งคู่และ `scripts/check-api.mjs`
+  - คำตอบของ `ingest.php` ที่บอร์ดอ่าน: เฟิร์มแวร์หาข้อความ `"collect":1` และ `"cmd":"z"` ตรง ๆ ห้ามเปลี่ยนรูปแบบสองค่านี้โดยไม่แก้ `netUploadTask()`
   - ชื่อผู้ใช้ รหัสฐานข้อมูล และ `ingest_key` อยู่ใน `api/config.local.php` เท่านั้น (ไม่เข้า git) ห้ามใส่ในเฟิร์มแวร์ เอกสาร หรือไฟล์ที่ git track
   - ถ้าเปลี่ยนตาราง ต้องแก้ทั้ง `api/db_schema.sql` (MySQL) และ `c7_ensure_schema()` ใน `api/db.php` (SQLite ของเทสต์)
 - ภาษาไทยต้องเป็น UTF-8 ข้อความบนหน้าเว็บเขียนจากมุมผู้ใช้ ดูหลักใน [docs/DESIGN.md](docs/DESIGN.md)
@@ -65,8 +66,8 @@
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/serve.ps1          # เปิดหน้าเว็บที่ http://127.0.0.1:8090/
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/serve.ps1 -Lan     # เปิดแบบรับจากเครือข่ายด้วย (เครื่องนี้เป็นเซิร์ฟเวอร์ของหูฟัง Wi-Fi, ดู docs/WIFI.md)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/serve.ps1 -Stop    # ปิด server
-node scripts/check-web.mjs                                                       # เทสต์ c7-core.js + c7-collect.js + structure-layout.js + cad-model.mjs (ตอนนี้ 39 ข้อ)
-node scripts/check-api.mjs                                                       # เทสต์ api/ingest.php + api/devices.php กับ SQLite ชั่วคราว (ตอนนี้ 24 ข้อ)
+node scripts/check-web.mjs                                                       # เทสต์ c7-core.js + c7-collect.js + structure-layout.js + cad-model.mjs (ตอนนี้ 41 ข้อ)
+node scripts/check-api.mjs                                                       # เทสต์ api/ingest.php + api/devices.php กับ SQLite ชั่วคราว (ตอนนี้ 39 ข้อ)
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-cad.ps1      # สร้างไฟล์พิมพ์ 3 มิติ cad/out/*.stl, *.3mf, *.png (ต้องมี OpenSCAD 2021.01+)
 git diff --check
 ```
@@ -88,9 +89,10 @@ git diff --check
 | `index.html`, `assets/user.js`, `assets/user.css` | หน้าผู้ใช้ |
 | `assets/neck-model.js` | โมเดลศีรษะและคอ 3 มิติ (ES module, ต้องเปิดผ่าน http) |
 | `dev.html`, `assets/dev.js`, `assets/dev.css` | หน้านักพัฒนา, ตรวจทิศทางเซ็นเซอร์ |
-| `collect.html`, `assets/collect.js`, `assets/collect.css` | หน้าเก็บข้อมูลดิบ 50 Hz: สถานะ + กราฟ + มุมการหมุน 3 มิติในจอเดียว, ขั้นตอนท่า, ดาวน์โหลด CSV/JSON |
+| `collect.html`, `assets/collect.js`, `assets/collect.css` | หน้าเก็บข้อมูลดิบ 50 Hz ทาง USB หรือผ่าน Wi-Fi (`C7.Collect.RemoteSource` → `api/collect.php`): สถานะ + กราฟ + มุมการหมุน 3 มิติในจอเดียว, ขั้นตอนท่า, ดาวน์โหลด CSV/JSON |
 | `assets/axes-view.js` | แกน x/y/z 3 มิติของเซ็นเซอร์แต่ละตัวในทิศโลก ENU สำหรับหน้า collect (ES module, ต้องเปิดผ่าน http) |
 | `wiring.html`, `assets/wiring.js` | แบบร่าง 3 มิติ: หูฟังครอบหูของผู้ใช้ + ตลับเซ็นเซอร์ข้างหู + โครงพาดบ่าและกล่อง C7 + ผังต่อสายและวงจรแบต (ข้อเสนอ ไม่ต่อ USB) |
+| `battery.html`, `assets/battery.js` | วงจรแบตทีละขั้นสำหรับบัดกรี (บอร์ดจาก `wiring-boards.js`, สายและความยาวจาก `C7_WIRES` ใน `structure-layout.js`, ไม่ต่อ USB) |
 | `structure.html`, `assets/structure.js` | โครงสร้างในกล่อง C7 และตลับข้างหู: ตำแหน่ง ที่ยึด ทางเดินสาย ภาพแยกชิ้น ป้ายชื่อ ป๊อบอัพอธิบาย (ข้อเสนอ ไม่ต่อ USB) |
 | `assets/structure-layout.js` | แหล่งความจริงของขนาดกล่อง ตำแหน่งบอร์ด ที่ยึด และสายในกล่อง หน่วยเป็นมิลลิเมตร ไม่แตะ DOM ใช้ทั้งหน้า structure, หน้า wiring (`fillBox()`) และเทสต์ ถ้าเปลี่ยนขนาดกล่องต้องแก้ `DIM.box` / `DIM.pod` ใน `wiring-models.js` ให้ตรง |
 | `scripts/cad-model.mjs`, `scripts/export-cad.mjs`, `scripts/build-cad.ps1`, `cad/` | ไฟล์พิมพ์ 3 มิติของกล่อง C7 และตลับข้างหู สร้างจาก `structure-layout.js` (ดู [cad/README.md](cad/README.md)) `cad/params.scad` เป็นไฟล์ที่สร้างอัตโนมัติ: ถ้าแก้ `structure-layout.js` หรือ `cad-model.mjs` ต้องรัน `node scripts/export-cad.mjs` และ `scripts/build-cad.ps1` (ค่าเริ่มต้น) แล้ว commit `cad/out/` ด้วย เทสต์ตรวจว่า `params.scad` และ `cad/out/build.json` ไม่ค้าง ห้าม commit ไฟล์ที่สร้างด้วยค่าอื่น |
@@ -103,6 +105,7 @@ git diff --check
 | `esp32_c7_prototype/esp32_c7_prototype.ino` | เฟิร์มแวร์ ESP32 (SafeBNO085, JSON v2 ที่ 460800 baud 5 Hz, โหมดเก็บข้อมูล `r`/`n` 50 Hz, Wi-Fi ที่ตั้งค่าผ่านหน้าเว็บของบอร์ด + ส่งค่าไป `api/ingest.php`) |
 | `api/save_angle.php`, `api/get_latest.php`, `api/db_init.sql` | บันทึกและอ่านค่า (MySQL หรือ CSV) ใช้จากหน้า dev เท่านั้น |
 | `api/ingest.php`, `api/devices.php`, `api/db.php`, `api/db_schema.sql` | ทาง Wi-Fi: รับค่าจากหลายบอร์ด เก็บลง `c7_devices` (1) → `c7_readings` (หลาย) และอ่านกลับ ตั้งค่าใน `api/config.local.php` (คัดลอกจาก `config.sample.php`) |
+| `api/collect.php` | เก็บข้อมูลผ่าน Wi-Fi: หน้า collect ขอ/หยุดค่าดิบและตั้งศูนย์ (`c7_collect_ctl`), อ่านบรรทัดที่บอร์ดส่งต่อ (`c7_raw_lines`) บอร์ดส่งบรรทัดมากับ `ingest.php` (`raw_first` + `raw`) |
 | `api/cva.php` | สูตร CVA ฝั่ง PHP ที่เดียว |
 | `devices.html`, `assets/devices.js`, `assets/devices.css` | หน้าดูหูฟังทุกเครื่องที่ส่งข้อมูลผ่าน Wi-Fi (อ่าน `api/devices.php` ทุก 1 วินาที) |
 | `scripts/serve.ps1`, `scripts/router.php` | เปิด PHP server (โหลด `pdo_sqlite` เอง) `router.php` ปฏิเสธ `.git`, `.local`, `data/`, `scripts/` ถ้าเพิ่มโฟลเดอร์ที่ไม่ควรเปิดให้เครือข่ายเห็น ต้องเพิ่มที่นี่ |

@@ -15,7 +15,7 @@
 
     /* ---------- state ---------- */
     const st = {
-        header: null, lastSeq: null, lost: 0, bad: 0, lines: 0,
+        header: null, lastSeq: null, lost: 0, bad: 0, lines: 0, lastT: null, gaps: 0, gapMs: 0,
         tare: null, needTare: true, cz: new K.Integrator(), last: null, lr: null,
         htare: null, needHeadTare: true, head: null, // zero posture + head angles computed like the firmware
         // per-second counters of new values per sensor (from the flags "updated" bits)
@@ -71,6 +71,9 @@
         st.lines++; st.win.lines++;
         st.lost += K.seqGap(st.lastSeq, s.seq);
         st.lastSeq = s.seq;
+        // time gap on the board's clock: lines the board never made (loop stalled) do not show up as lost seq
+        if (st.lastT !== null && s.tDev - st.lastT > 100 && s.tDev - st.lastT < 600000) { st.gaps++; st.gapMs += s.tDev - st.lastT - 20; }
+        st.lastT = s.tDev;
         for (const k of ['L', 'R', 'C']) {
             if (s[k]) { st.seen[k] = now; if (s[k].updated) st.win[k]++; }
         }
@@ -109,13 +112,52 @@
         const ok = await device.connect();
         if (ok) log('เชื่อมต่อแล้ว กด "เริ่มส่งค่าดิบ" ให้บอร์ดส่งค่า 50 Hz');
     });
+    /* ---------- Wi-Fi source (api/collect.php) ---------- */
+    let wifiId = null;
+    async function loadWifiDevices() {
+        if (demo || device.source === 'wifi') return;
+        let list;
+        try {
+            const r = await fetch('api/devices.php', { cache: 'no-store' });
+            if (!r.ok) throw new Error();
+            list = (await r.json()).devices || [];
+        } catch (e) { $('wifiBox').hidden = true; return; } // no server or no database: USB only
+        const sel = $('wifiDevice'), keep = sel.value;
+        sel.replaceChildren(...list.map((d) => {
+            const o = document.createElement('option');
+            o.value = String(d.id);
+            o.textContent = `${d.name || d.device_uid}${d.online ? '' : ' (ไม่ได้ส่งข้อมูล)'}`;
+            return o;
+        }));
+        if (keep && list.some((d) => String(d.id) === keep)) sel.value = keep;
+        else { const on = list.find((d) => d.online); if (on) sel.value = String(on.id); }
+        $('wifiBox').hidden = list.length === 0;
+    }
+    $('connectWifi').addEventListener('click', async () => {
+        const id = Number($('wifiDevice').value);
+        if (!id) return;
+        if (st.rec.on) stopRecording();
+        stopRun();
+        wifiId = id;
+        const name = $('wifiDevice').selectedOptions[0] ? $('wifiDevice').selectedOptions[0].textContent : String(id);
+        await device.startRemote(new K.RemoteSource(id, { onInfo: (text, tone) => log(text, tone) }));
+        // Over Wi-Fi nothing arrives until the board is in collect mode, so ask for raw data right away
+        // (over USB the 5 Hz JSON shows up first and the user presses "เริ่มส่งค่าดิบ" themselves).
+        streamOn();
+        log(`เชื่อมต่อ ${name} ผ่าน Wi-Fi แล้ว ขอค่าดิบจากหูฟังแล้ว รอราว 1–2 วินาที`);
+    });
+    setInterval(loadWifiDevices, 5000);
+
     $('disconnect').addEventListener('click', async () => {
         if (st.rec.on) stopRecording();
         stopRun();
         await device.disconnect();
     });
     $('streamOn').addEventListener('click', () => streamOn());
-    $('streamOff').addEventListener('click', () => { if (device.connected) device.send('n\n'); });
+    $('streamOff').addEventListener('click', () => {
+        if (!device.connected) return;
+        device.send('n\n').then((ok) => { if (!ok && device.source === 'wifi') log('ส่งคำสั่งหยุดไปเซิร์ฟเวอร์ไม่ได้', 'warn'); });
+    });
     $('zero').addEventListener('click', async () => {
         st.needTare = true; st.needHeadTare = true; st.cz.reset();
         if (!device.connected) return;
@@ -124,8 +166,8 @@
     });
     function streamOn() {
         if (!device.connected) { log('ยังไม่ได้เชื่อมต่อ', 'warn'); return false; }
-        st.lastSeq = null; st.needTare = true; st.needHeadTare = true;
-        device.send('r\n');
+        st.lastSeq = null; st.lastT = null; st.needTare = true; st.needHeadTare = true;
+        device.send('r\n').then((ok) => { if (!ok && device.source === 'wifi') log('ส่งคำสั่งไปเซิร์ฟเวอร์ไม่ได้ ลองกดอีกครั้ง', 'warn'); });
         return true;
     }
     async function startDemo() {
@@ -332,6 +374,8 @@
         return {
             note: 'ข้อมูลเพื่อพัฒนาแบบจำลอง ไม่ใช่การวินิจฉัยทางการแพทย์',
             simulated: device.simulated,
+            source: device.source, // usb | wifi | sim (Wi-Fi: t_host_ms follows when lines reached the page, use t_ms)
+            wifi_device_id: device.source === 'wifi' ? wifiId : null,
             collect_format: K.FORMAT,
             started: st.rec.startedIso, ended: st.rec.endedIso || null,
             subject: $('mSubject').value.trim(), session: $('mSession').value.trim(),
@@ -593,6 +637,10 @@
         $('kRate').textContent = `${st.rate.lines} / ${K.RATE_HZ}`;
         $('kLost').textContent = st.lines ? `${st.lost} (${(100 * st.lost / (st.lines + st.lost)).toFixed(2)}%)` : '–';
         $('kBad').textContent = String(st.bad);
+        $('kGap').textContent = st.lines ? (st.gaps ? `${st.gaps} ครั้ง รวม ${(st.gapMs / 1000).toFixed(1)} วินาที` : '0') : '–';
+        const remote = device.remote;
+        $('kDelayRow').style.display = remote && remote.delayMs !== null ? '' : 'none';
+        if (remote && remote.delayMs !== null) $('kDelay').textContent = `${(remote.delayMs / 1000).toFixed(1)} วินาที`;
         $('kLr').textContent = st.lr === null ? '–' : `${st.lr.toFixed(1)}°`;
         $('kHeader').textContent = st.header ? `${st.header.format} / ${st.header.i2c_hz} Hz` : '–';
         $('kBoot').textContent = `${device.bootId ?? '–'} / ${device.calibrationId ?? '–'}`;
@@ -607,7 +655,7 @@
         else if (s && ((s.L && s.L.accuracy < 2) || (s.R && s.R.accuracy < 2))) { msg = 'ความแม่นยำของ BNO ต่ำกว่า 2 หมุนศีรษะเป็นเลข 8 สักครู่'; tone = 'warn'; }
         else if (st.lr !== null && st.lr > 10) { msg = `สองหูหมุนต่างกัน ${st.lr.toFixed(1)}° หูฟังอาจหลวม ตรวจแล้วกดตั้งท่าเริ่มต้นใหม่`; tone = 'bad'; }
         else if (st.skew && st.skew.mean > 10) { msg = `ค่าของสองหูอ่านห่างกันเฉลี่ย ${st.skew.mean.toFixed(0)} ms (ควรไม่เกิน 10) บัส I2C อาจอ่านไม่ทัน`; tone = 'warn'; }
-        else if (lostPct > 1) { msg = `บรรทัดหาย ${lostPct.toFixed(1)}% ตรวจสาย USB`; tone = 'warn'; }
+        else if (lostPct > 1) { msg = `บรรทัดหาย ${lostPct.toFixed(1)}% ${device.source === 'wifi' ? 'สัญญาณ Wi-Fi อาจอ่อน หรือหูฟังส่งไม่ทัน' : 'ตรวจสาย USB'}`; tone = 'warn'; }
         else { msg = 'สัญญาณพร้อมบันทึก'; tone = 'ok'; }
         q.textContent = msg; q.dataset.tone = tone;
 
@@ -626,6 +674,8 @@
         $('rLost').textContent = String(st.rec.on || rows ? st.lost - st.rec.lostAt0 : 0);
         $('rSize').textContent = rows ? `${(rows * 300 / 1048576).toFixed(1)} MB` : '–';
 
+        $('linkHead').textContent = device.source === 'wifi' ? 'ผ่าน Wi-Fi' : 'สาย USB';
+
         drawAll();
         renderRotation(now);
     }
@@ -638,8 +688,10 @@
         $('connect').textContent = 'เริ่มข้อมูลจำลอง';
         startDemo();
     } else if (!device.supported) {
-        log('เบราว์เซอร์นี้เชื่อมต่อ USB ไม่ได้ ใช้ Chrome หรือ Edge บนคอมพิวเตอร์ หรือเปิด ?demo เพื่อดูข้อมูลจำลอง', 'warn');
+        loadWifiDevices();
+        log('เบราว์เซอร์นี้เชื่อมต่อ USB ไม่ได้ ใช้ Chrome หรือ Edge บนคอมพิวเตอร์ รับผ่าน Wi-Fi แทน หรือเปิด ?demo เพื่อดูข้อมูลจำลอง', 'warn');
     } else {
+        loadWifiDevices();
         device.connect({ auto: true }).then((ok) => { if (ok) log('เชื่อมต่อพอร์ตเดิมแล้ว กด "เริ่มส่งค่าดิบ"'); });
     }
 })();

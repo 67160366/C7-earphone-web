@@ -3,7 +3,7 @@
 // Offline: vendored Three.js, no CDN. Scene units are millimetres (boards from wiring-boards.js are scaled x10).
 import * as THREE from 'three';
 import { OrbitControls } from './vendor/three/OrbitControls.js';
-import { bno085, esp32, gy521, tp4056, mt3608, lipo, qwiicAdapter } from './wiring-boards.js';
+import { bno085, esp32, gy521, tp4056, mt3608, lipo, qwiicAdapter, capacitor } from './wiring-boards.js';
 import { UNITS, C7, C7_WIRES, C7_CABLES, BOARD, JUMPER, EAR_CABLE, pinAt, boardXY, hardware } from './structure-layout.js';
 
 const $ = (id) => document.getElementById(id);
@@ -173,9 +173,10 @@ function buildC7() {
   for (const dx of [-2.5, 0, 2.5]) swg.add(box(0.6, 2.4, 0.4, MAT.steel, sx + dx, -22.6, 2.3));
   reg(swg, 'c7', 'floor', 'sw');
   // bulk capacitor lying on the floor next to the MT3608 (its stripe marks the minus lead)
-  const cb = by.cap.box, cr = (cb[3] - cb[0]) / 2, capG = new THREE.Group();
-  capG.add(mesh(new THREE.CylinderGeometry(cr, cr, cb[4] - cb[1], 24), MAT.housing, (cb[0] + cb[3]) / 2, (cb[1] + cb[4]) / 2, cr));
-  capG.add(box(1.6, cb[4] - cb[1] - 1, 0.3, MAT.lid, (cb[0] + cb[3]) / 2 + cr * 0.6, (cb[1] + cb[4]) / 2, cr * 1.8));
+  // same model as the battery page (wiring-boards.js, cm, scaled x10): leads towards +y, stripe and minus lead towards +x
+  const cb = by.cap.box, cap = capacitor({ d: (cb[3] - cb[0]) / 10 * 0.97, l: (cb[4] - cb[1]) / 10 * 0.92 }), capG = new THREE.Group();
+  cap.group.rotation.z = -Math.PI / 2; cap.group.scale.set(10, -10, 10);
+  cap.group.position.set((cb[0] + cb[3]) / 2, cb[4], cap.d * 5); capG.add(cap.group);
   reg(capG, 'c7', 'floor', 'cap');
 
   // tray: plate with slots under every header row, bosses, ledges and hooks for the boards on it

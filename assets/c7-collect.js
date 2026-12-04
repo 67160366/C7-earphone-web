@@ -424,8 +424,153 @@
         }
     }
 
+    /**
+     * Jitter buffer for Wi-Fi: lines reach the page in bursts (the board POSTs every 0.5–2 s), so they are held
+     * and released on the board's own clock (t_ms of the D lines) with a steady delay. The delay is the 98th
+     * percentile of how late lines arrived over the last 30 s plus a margin, so almost every line is already
+     * here when its turn comes. Lines are never dropped or reordered; late ones are released at once.
+     * Non-D lines (H, JSON, [ESP-LOG]) keep their place in the queue.
+     */
+    class Playout {
+        constructor({ minDelayMs = 300, maxDelayMs = 8000, marginMs = 150, windowMs = 30000 } = {}) {
+            Object.assign(this, { minDelayMs, maxDelayMs, marginMs, windowMs });
+            this.queue = []; this.raws = []; this.lastT = null; this.lastDue = null;
+            this.delayMs = minDelayMs; this.base = null; this.nextCalc = 0;
+            this.shift = null; // board clock -> page clock actually used; follows base + delayMs at most 2 ms per line
+        }
+        /** arrive = page clock (ms) when the line came in. */
+        push(text, arrive) {
+            let due;
+            if (text.startsWith('D,')) {
+                const t = Number(text.split(',', 3)[2]);
+                if (Number.isFinite(t)) {
+                    // board rebooted or millis() restarted: start the estimate again
+                    if (this.lastT !== null && t < this.lastT - 2000) { this.raws = []; this.base = null; this.shift = null; }
+                    this.lastT = t;
+                    const raw = arrive - t;   // page clock minus board clock, includes the network delay
+                    this.raws.push([arrive, raw]);
+                    while (this.raws.length && this.raws[0][0] < arrive - this.windowMs) this.raws.shift();
+                    if (this.base === null || arrive >= this.nextCalc) this._recalc(arrive);
+                    const target = this.base + this.delayMs;
+                    // a sudden change of the estimate would bunch lines up or leave a hole, so slew to it
+                    this.shift = this.shift === null ? target : this.shift + Math.max(-2, Math.min(2, target - this.shift));
+                    due = t + this.shift;
+                }
+            }
+            if (due === undefined) due = this.lastDue === null ? arrive : this.lastDue;
+            this.lastDue = due;
+            this.queue.push([due, text]);
+        }
+        _recalc(arrive) {
+            const r = this.raws.map((x) => x[1]).sort((a, b) => a - b);
+            this.base = r[0];
+            const p98 = r[Math.min(r.length - 1, Math.floor(r.length * 0.98))] - r[0];
+            this.delayMs = Math.min(this.maxDelayMs, Math.max(this.minDelayMs, Math.round(p98 + this.marginMs)));
+            this.nextCalc = arrive + 500;
+        }
+        /** Release every line whose time has come, in order. Returns how many were released. */
+        pump(now, out) {
+            let n = 0;
+            while (this.queue.length && this.queue[0][0] <= now) { out(this.queue.shift()[1]); n++; }
+            return n;
+        }
+        get pending() { return this.queue.length; }
+        clear() { this.queue = []; }
+    }
+
+    /**
+     * Collect-mode lines over Wi-Fi: the board POSTs the same H / D / JSON / [ESP-LOG] lines it prints on USB
+     * to api/ingest.php, and this polls api/collect.php for them (docs/WIFI.md). Plugs into C7.Device.startRemote().
+     *   r -> {"collect":true} (the board turns collect mode on at its next POST)
+     *   n -> {"collect":false}
+     *   z -> {"cmd":"z"} (re-zero)
+     * Polling also tells the server the page is open; 30 s without a poll and the board is told to stop.
+     * Lines go through a Playout buffer (playout: false hands them over as they arrive).
+     */
+    class RemoteSource {
+        constructor(deviceId, { url = 'api/collect.php', fetch: f, intervalMs = 400, onInfo, playout = true, now } = {}) {
+            this.deviceId = deviceId; this.url = url; this.intervalMs = intervalMs;
+            this.now = now || (() => (root.performance ? root.performance.now() : Date.now()));
+            this.play = playout ? new Playout() : null; this.pumpTimer = null;
+            this.fetch = f || ((...a) => root.fetch(...a));
+            this.onInfo = onInfo || (() => {});
+            this.after = -1; this.timer = null; this.out = null; this.running = false;
+            this.online = null; this.boot = null; this.failing = false; this.wanted = false;
+            this.stats = { polls: 0, lines: 0, errors: 0 };
+        }
+        start(out) {
+            this.out = out; this.running = true;
+            if (this.play) this.pumpTimer = setInterval(() => this.pump(), 10);
+            this.poll();
+        }
+        pump() { return this.play && this.out ? this.play.pump(this.now(), this.out) : 0; }
+        /** Steady display delay of the playout buffer (ms), null without one. */
+        get delayMs() { return this.play ? this.play.delayMs : null; }
+        stop() {
+            const wasWanted = this.wanted;
+            this.running = false;
+            if (this.pumpTimer) clearInterval(this.pumpTimer);
+            this.pumpTimer = null;
+            if (this.play) this.play.clear();
+            if (this.timer) clearTimeout(this.timer);
+            this.timer = null;
+            // Leaving the page without "หยุดส่งค่าดิบ": stop the board now instead of after the 30 s timeout.
+            if (wasWanted) this._post({ collect: false }).catch(() => {});
+            this.wanted = false;
+        }
+        async poll() {
+            if (!this.running) return;
+            let more = false;
+            try {
+                const r = await this.fetch(`${this.url}?device=${encodeURIComponent(this.deviceId)}&after=${this.after}`, { cache: 'no-store' });
+                const j = await r.json();
+                if (!r.ok) throw new Error(j && j.message ? j.message : `HTTP ${r.status}`);
+                this.stats.polls++;
+                if (this.failing) { this.failing = false; this.onInfo('ติดต่อเซิร์ฟเวอร์ได้อีกครั้ง', ''); }
+                if (j.online !== this.online) {
+                    this.online = j.online;
+                    this.onInfo(j.online ? 'หูฟังกำลังส่งข้อมูลถึงเซิร์ฟเวอร์' : 'หูฟังไม่ได้ส่งข้อมูลถึงเซิร์ฟเวอร์ (ปิดอยู่ หรือไม่ได้ต่อ Wi-Fi)', j.online ? '' : 'warn');
+                }
+                if (!this.running) return;
+                const arrive = this.now();
+                for (const line of j.lines || []) {
+                    if (this.boot !== null && line.boot_id !== this.boot) this.onInfo('หูฟังเปิดเครื่องใหม่ (boot_id เปลี่ยน)', 'warn');
+                    this.boot = line.boot_id;
+                    this.stats.lines++;
+                    if (this.play) this.play.push(line.text, arrive); else this.out(line.text);
+                }
+                this.pump();
+                if (Number.isInteger(j.last_id)) this.after = j.last_id;
+                more = !!j.more;
+            } catch (e) {
+                this.stats.errors++;
+                if (!this.failing) { this.failing = true; this.onInfo(`ติดต่อเซิร์ฟเวอร์ไม่ได้ (${e.message})`, 'bad'); }
+            }
+            if (this.timer) clearTimeout(this.timer);
+            this.timer = this.running ? setTimeout(() => { this.timer = null; this.poll(); }, more ? 0 : this.intervalMs) : null;
+        }
+        async _post(body) {
+            const r = await this.fetch(this.url, {
+                method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify(Object.assign({ device: this.deviceId }, body)),
+            });
+            return r.ok;
+        }
+        /** Same command letters as the USB path. Resolves true when the server took the request. */
+        async command(text) {
+            let ok = true;
+            for (const c of String(text).trim().toLowerCase()) {
+                if (c === 'r') { ok = (await this._post({ collect: true })) && ok; if (ok) this.wanted = true; }
+                else if (c === 'n') { ok = (await this._post({ collect: false })) && ok; this.wanted = false; }
+                else if (c === 'z') ok = (await this._post({ cmd: 'z' })) && ok;
+                else ok = false; // i / s / w only work over USB
+            }
+            return ok;
+        }
+    }
+
     C7.Collect = {
-        FORMAT, FORMATS, RATE_HZ, SCALE, FLAG, COLUMNS, LABELS, DEFAULT_PROTOCOL,
+        FORMAT, FORMATS, RATE_HZ, SCALE, FLAG, COLUMNS, LABELS, DEFAULT_PROTOCOL, RemoteSource, Playout,
         parseHeader, parseData, chipEulerDeg, accTiltDeg, lrDeg, seqGap, headTare, firmwareHead, qMul, qConj, qNorm, qAxisAngle, qRotate, qAngleDeg,
         alignTo, relRotation, worldAxes, worldAcc, worldUpCheck, gravityQuat, dirName,
         rowFromSample, csvCell, csvChunks, parseProtocol, withTransitions, shuffleMiddle, Integrator, CollectSimulator,

@@ -76,7 +76,7 @@ function hit(origin, dir) {   // rays start inside the body and point outwards
 }
 
 // ---------- state ----------
-const st = { mode: 'wear', view: 'vBackQ', e: 0, person: true, tags: true, xray: true, pinNames: false, width: 'three', pitch: 0, yaw: 0, roll: 0, auto: false, t0: 0 };
+const st = { mode: 'wear', pwr: 'reg33', view: 'vBackQ', e: 0, person: true, tags: true, xray: true, pinNames: false, width: 'three', pitch: 0, yaw: 0, roll: 0, auto: false, t0: 0 };
 const pickables = [];
 const anchors = {};
 function anchor(parent, pos, id) { const o = new THREE.Object3D(); o.position.copy(pos); parent.add(o); anchors[id] = o; return o; }
@@ -272,6 +272,7 @@ const BOARDS = {
   MT: [mt3608, 5.5, -5.9, 'mt', 'MT3608 บูสต์เป็น 5V', -1.25, 'MT3608'],
 };
 const pinPos = {}, pinLabels = [];
+let benchBatNote = null, mtTitleSprite = null;
 function buildBench() {
   const zoneMat = new THREE.MeshBasicMaterial({ color: 0x9fd8dc, transparent: true, opacity: 0.07, depthWrite: false });
   const edgeMat = new THREE.LineBasicMaterial({ color: 0x7fc7cc, transparent: true, opacity: 0.6 });
@@ -284,13 +285,14 @@ function buildBench() {
   zone(-20.4, 0.4, -14.6, 7.8, 'ตลับหูซ้าย');
   zone(14.6, 0.4, 20.4, 7.8, 'ตลับหูขวา');
   zone(-8.4, -8.6, 8.4, 7.8, 'กล่อง C7');
-  const note = (txt, x, y) => { const t = textSprite(txt, '#c9d6d9', 0.3, 'rgba(10,16,18,0)'); t.position.set(x, y, 0); bench.add(t); };
+  const note = (txt, x, y) => { const t = textSprite(txt, '#c9d6d9', 0.3, 'rgba(10,16,18,0)'); t.position.set(x, y, 0); bench.add(t); return t; };
   note('สาย Qwiic 20 ซม. เส้นเดียว', -11.5, 8.3); note('สาย Qwiic 20 ซม. เส้นเดียว', 11.5, 8.3);
-  note('วงจรแบต: LiPo → ชาร์จ → สวิตช์ → บูสต์ 5V → ขา VIN', 0, -2.55);
+  benchBatNote = note('วงจรแบต: LiPo → ชาร์จ → สวิตช์ → บูสต์ 5V → ขา VIN', 0, -2.55);
   for (const [id, [make, x, y, part, title, ty]] of Object.entries(BOARDS)) {
     const b = make(); b.group.position.set(x, y, 0); bench.add(b.group);
     b.group.traverse((o) => { o.userData.part = part; if (o.isMesh) pickables.push(o); });
     const t = textSprite(title, '#ffffff', 0.3); t.position.set(x, y + ty, 0.3); bench.add(t);
+    if (id === 'MT') mtTitleSprite = t;
     for (const [k, p] of Object.entries(b.pins)) pinPos[id + '.' + k] = V(x + p.x, y + p.y, p.z);
     for (const l of b.labels) {
       const sp = textSprite(l.n, '#dfe8ea', 0.2); sp.position.set(x + l.x + l.lx, y + l.y + l.ly, 0.5); bench.add(sp);
@@ -317,25 +319,106 @@ function buildBench() {
   ln.renderOrder = 7; bench.add(ln);
   for (const t of [rt, ct]) { t.material.depthTest = false; t.renderOrder = 6; }
 }
+function replaceSprite(oldSp, txt, color, h, bg) {
+  if (!oldSp) return null;
+  const sp = textSprite(txt, color, h, bg);
+  sp.position.copy(oldSp.position);
+  oldSp.parent.add(sp);
+  oldSp.material.map.dispose(); oldSp.material.dispose(); oldSp.removeFromParent();
+  return sp;
+}
 // Every real cable, then its conductors. One connector per pin: the split to several sensors happens on the
 // copper of the Qwiic Adapter boards, never by putting two wires on one ESP32 pin.
 const Q = { v33: '3V3', gnd: 'GND', sda: 'SDA', scl: 'SCL' };
 const HDR = { ESP: { v33: '3V3', gnd: 'GNDR', sda: 'D21', scl: 'D22' }, GY: { v33: 'VCC', gnd: 'GND', sda: 'SDA', scl: 'SCL' } };
 const end = (e, net) => { const [bd, port] = e.split('.'); return port ? `${bd}.${port}.${Q[net]}` : `${bd}.${(HDR[bd] || Q)[net]}`; };
 const four = (a, b) => Object.keys(Q).map((n) => [n, end(a, n), end(b, n)]);
-const CABLES = [
-  { id: 'cEsp', name: 'ESP32 → Adapter 1', buy: 'สายจัมเปอร์เมีย-เมีย 4 เส้น', wires: four('ESP', 'J1') },
+const BASE_CABLES = [
   { id: 'cLink', name: 'Adapter 1 → Adapter 2', buy: 'สาย Qwiic 5 ซม.', wires: four('J1.QB', 'J2.QA') },
   { id: 'cGy', name: 'Adapter 2 → GY-521', buy: 'สายจัมเปอร์เมีย-เมีย 4 เส้น', wires: four('J2', 'GY') },
   { id: 'cL', name: 'Adapter 1 → BNO085 ซ้าย', buy: 'สาย Qwiic อ่อน 20 ซม. 1 เส้น', wires: four('J1.QA', 'BNOL.QT2') },
   { id: 'cR', name: 'Adapter 2 → BNO085 ขวา', buy: 'สาย Qwiic อ่อน 20 ซม. 1 เส้น', wires: four('J2.QB', 'BNOR.QT') },
   { id: 'cAddr', name: 'ตั้งที่อยู่ BNO085 ขวาเป็น 0x4B', buy: 'บัดกรีสายสั้น 1 เส้นบนบอร์ด', wires: [['v33', 'BNOR.3Vo', 'BNOR.DI']] },
-  { id: 'cBat', name: 'วงจรแบต', buy: 'สายไฟอ่อน บัดกรี', wires: [
-    ['bat', 'BAT.+', 'TP.B+'], ['gnd', 'BAT.-', 'TP.B-'], ['bat', 'TP.OUT+', 'SW.A'], ['bat', 'SW.B', 'MT.VIN+'], ['gnd', 'TP.OUT-', 'MT.VIN-'],
-    ['bat', 'MT.VOUT+', 'ESP.VIN'], ['gnd', 'MT.VOUT-', 'ESP.GNDL'],
-  ] },
 ];
-const WIRES = CABLES.flatMap((c) => c.wires.map(([net, a, b]) => ({ net, a, b, cable: c.id })));
+const POWER_MODES = {
+  orig: {
+    benchNote: 'แบบเดิม: แบต → ชาร์จ → สวิตช์ → MT3608 (5V) → ESP32 VIN → 3V3 → Adapter 1',
+    mtTitle: 'MT3608 บูสต์เป็น 5V',
+    shortNote: 'แบบเดิม: MT3608 บูสต์เป็น 5V เข้า ESP32 VIN แล้ว ESP32 จ่าย 3V3 ให้ Adapter 1',
+    warn: false,
+    batTitle: 'วิธีต่อแบต (แบบเดิม · MT3608 5V → ESP32)',
+    batSteps: [
+      'แบต LiPo 3.7 V: สายแดง → B+, สายดำ → B- ของ TP4056',
+      'TP4056 OUT+ → สวิตช์เลื่อน → VIN+ ของ MT3608 · TP4056 OUT- → VIN- ของ MT3608',
+      'ยังไม่ต่อ ESP32: เปิดสวิตช์ หมุนตัวปรับของ MT3608 จนวัด VOUT ได้ 5.0 V',
+      'บัดกรีตัวเก็บประจุ 470 µF 10 V คร่อม VOUT+ / VOUT- ของ MT3608 กันไฟตกตอน Wi-Fi ส่ง',
+      'MT3608 VOUT+ → ขา VIN, VOUT- → ขา GND ของ ESP32 (ESP32 จ่าย 3V3 ไป Adapter 1)',
+      'ชาร์จแบตผ่าน USB-C ของ TP4056 (ปิดสวิตช์ก่อนชาร์จ)',
+    ],
+    batWarn: 'ห้ามต่อแบตเข้าขา 3V3 หรือ VIN โดยตรง และปิดสวิตช์แบตก่อนเสียบ USB เข้า ESP32',
+    cables: [
+      { id: 'cEsp', name: 'ESP32 → Adapter 1', buy: 'สายจัมเปอร์เมีย-เมีย 4 เส้น', wires: four('ESP', 'J1') },
+      ...BASE_CABLES,
+      { id: 'cBat', name: 'วงจรแบต (MT3608 5V → ESP32)', buy: 'สายไฟอ่อน บัดกรี', wires: [
+        ['bat', 'BAT.+', 'TP.B+'], ['gnd', 'BAT.-', 'TP.B-'], ['bat', 'TP.OUT+', 'SW.A'], ['bat', 'SW.B', 'MT.VIN+'], ['gnd', 'TP.OUT-', 'MT.VIN-'],
+        ['bat', 'MT.VOUT+', 'ESP.VIN'], ['gnd', 'MT.VOUT-', 'ESP.GNDL'],
+      ] },
+    ],
+  },
+  reg33: {
+    benchNote: 'แบบที่ 1 (แนะนำ): แบต → ชาร์จ → สวิตช์ → โมดูล 3.3V → Adapter 1 + ESP32 3V3',
+    mtTitle: 'โมดูล 3.3V (LDO / Buck-Boost)',
+    shortNote: 'แบบที่ 1 (แนะนำ): แบตผ่านโมดูลแปลงไฟ 3.3V เข้า Adapter 1 แล้วกระจาย 3.3V ไปทั้งเซ็นเซอร์และขา 3V3 ของ ESP32 (ไม่ต้องใช้ MT3608 · I2C ปลอดภัย 100%)',
+    warn: false,
+    batTitle: 'วิธีต่อแบต (แบบที่ 1 แนะนำ · โมดูล 3.3V → Adapter 1 + ESP32)',
+    batSteps: [
+      'แบต LiPo 3.7 V: สายแดง → B+, สายดำ → B- ของ TP4056',
+      'TP4056 OUT+ → สวิตช์เลื่อน → VIN+ ของโมดูล 3.3 V (LDO dropout ต่ำ หรือ Buck-Boost 3.3 V ≥ 500 mA)',
+      'TP4056 OUT- → VIN- ของโมดูล 3.3 V',
+      'วัดขา VOUT ของโมดูลให้ได้ 3.3 V นิ่งก่อนต่อเข้าวงจร (ใส่ C 470 µF คร่อม VOUT+ / VOUT- กันไฟตก)',
+      'ต่อ VOUT+ (3.3 V) → Adapter 1 ขา 3V3 และ VOUT- → Adapter 1 ขา GND',
+      'Adapter 1 กระจายไฟ 3.3 V ไปทั้ง BNO085 ซ้าย/ขวา, GY-521 และขา 3V3 ของ ESP32 (ผ่านสาย 4 เส้นเดิม)',
+    ],
+    batWarn: 'ต้องปิดสวิตช์แบตก่อนเสียบสาย USB เข้า ESP32 ทุกครั้ง เพื่อไม่ให้ไฟ 3.3 V จากโมดูลชนกับไฟ 3.3 V จาก USB',
+    cables: [
+      { id: 'cEsp', name: 'Adapter 1 ↔ ESP32 (รับ 3.3V + I2C)', buy: 'สายจัมเปอร์เมีย-เมีย 4 เส้น', wires: four('ESP', 'J1') },
+      ...BASE_CABLES,
+      { id: 'cBat', name: 'วงจรแบต (โมดูล 3.3V → Adapter 1)', buy: 'สายไฟอ่อน บัดกรี', wires: [
+        ['bat', 'BAT.+', 'TP.B+'], ['gnd', 'BAT.-', 'TP.B-'], ['bat', 'TP.OUT+', 'SW.A'], ['bat', 'SW.B', 'MT.VIN+'], ['gnd', 'TP.OUT-', 'MT.VIN-'],
+        ['v33', 'MT.VOUT+', 'J1.3V3'], ['gnd', 'MT.VOUT-', 'J1.GND'],
+      ] },
+    ],
+  },
+  direct: {
+    benchNote: 'แบบที่ 2 (ระวัง 4.2V บน I2C): แบต → สวิตช์ → Adapter 1 ตรงๆ · MT3608 → ESP32 VIN',
+    mtTitle: 'MT3608 บูสต์เป็น 5V (เลี้ยง ESP32)',
+    shortNote: '⚠️ แบบที่ 2 (ต่อแบตเข้า Adapter 1 ตรงๆ): แยกไฟเซ็นเซอร์ออกจาก ESP32 (ไม่ต่อขา 3V3 ของ ESP32) แต่ตอนแบตเต็ม 4.2V ตัวต้านทาน pull-up บน BNO085 จะดึง SDA/SCL ขึ้น 4.2V เสี่ยงทำขา D21/D22 ของ ESP32 เสีย!',
+    warn: true,
+    batTitle: 'วิธีต่อแบต (แบบที่ 2 · แบตเข้า Adapter 1 ตรงๆ)',
+    batSteps: [
+      'แบต LiPo 3.7 V: สายแดง → B+, สายดำ → B- ของ TP4056',
+      'TP4056 OUT+ → สวิตช์เลื่อน แล้วแยก 2 ทาง: ทางที่ 1 → Adapter 1 ขา 3V3 (ไฟแบตตรง 3.7–4.2 V) · ทางที่ 2 → MT3608 VIN+',
+      'TP4056 OUT- → ต่อร่วมกับ Adapter 1 ขา GND และ MT3608 VIN-',
+      'ตั้ง MT3608 VOUT = 5.0 V → ต่อเข้าขา VIN และ GND ของ ESP32',
+      'สาย ESP32 ↔ Adapter 1 ใช้แค่ 3 เส้น (GND, D21→SDA, D22→SCL) ห้ามต่อขา 3V3 ของ ESP32 เข้า Adapter 1 เด็ดขาด!',
+    ],
+    batWarn: '⚠️ คำเตือนสำคัญ: ตอนแบตชาร์จเต็ม 4.2 V สาย SDA/SCL จาก BNO085 จะถูกดึงขึ้น 4.2 V ซึ่งเกินสเปกขา D21/D22 ของ ESP32 (สูงสุด 3.6 V) แนะนำใช้ "แบบที่ 1 (โมดูล 3.3V)" แทนเพื่อความปลอดภัยครับ',
+    cables: [
+      { id: 'cEsp', name: 'ESP32 ↔ Adapter 1 (3 เส้น · ไม่ต่อ 3V3)', buy: 'สายจัมเปอร์เมีย-เมีย 3 เส้น', wires: [
+        ['gnd', 'ESP.GNDR', 'J1.GND'], ['sda', 'ESP.D21', 'J1.SDA'], ['scl', 'ESP.D22', 'J1.SCL'],
+      ] },
+      ...BASE_CABLES,
+      { id: 'cBat', name: 'วงจรแบต (แบตตรง → Adapter 1 + MT3608 → ESP32)', buy: 'สายไฟอ่อน บัดกรี', wires: [
+        ['bat', 'BAT.+', 'TP.B+'], ['gnd', 'BAT.-', 'TP.B-'], ['bat', 'TP.OUT+', 'SW.A'],
+        ['bat', 'SW.B', 'J1.3V3'], ['gnd', 'TP.OUT-', 'J1.GND'],
+        ['bat', 'SW.B', 'MT.VIN+'], ['gnd', 'TP.OUT-', 'MT.VIN-'],
+        ['bat', 'MT.VOUT+', 'ESP.VIN'], ['gnd', 'MT.VOUT-', 'ESP.GNDL'],
+      ] },
+    ],
+  },
+};
+let CABLES = POWER_MODES[st.pwr].cables;
+let WIRES = CABLES.flatMap((c) => c.wires.map(([net, a, b]) => ({ net, a, b, cable: c.id })));
 function pinName(k) {
   const i = k.indexOf('.'), bd = k.slice(0, i); let p = k.slice(i + 1);
   if (p.startsWith('QT')) p = 'ช่อง STEMMA QT (' + p.split('.')[1] + ')';
@@ -343,7 +426,8 @@ function pinName(k) {
   else if (p === 'GNDL' || p === 'GNDR') p = 'GND (ฝั่ง ' + (p === 'GNDL' ? 'VIN' : '3V3') + ')';
   else if (bd === 'SW') p = p === 'A' ? 'ขาริม' : 'ขากลาง';
   else if (BOARDS[bd][0] === qwiicAdapter) p = 'ขา ' + p;
-  return BOARDS[bd][6] + ' ' + p;
+  const bdName = bd === 'MT' && st.pwr === 'reg33' ? 'โมดูล 3.3V' : BOARDS[bd][6];
+  return bdName + ' ' + p;
 }
 // How a conductor leaves a pin: sideways out of a Qwiic socket, down through a jumper housing under a pin
 // header (headers point down, as soldered), or straight up from a solder pad.
@@ -358,6 +442,7 @@ function wireEnd(key) {
 }
 const plugGroup = new THREE.Group(); bench.add(plugGroup);
 function buildPlugs() {   // connector housings on the cable ends
+  for (const m of [...plugGroup.children]) { m.geometry.dispose(); plugGroup.remove(m); }
   const white = new THREE.MeshStandardMaterial({ color: 0xf2efe6, roughness: 0.5 }), black = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.55 });
   const jumper = new THREE.BoxGeometry(0.25, 0.25, 1.4), plug = new THREE.BoxGeometry(0.36, 0.5, 0.2);
   const add = (geo, mat, pos, id) => { const m = new THREE.Mesh(geo, mat); m.position.copy(pos); m.castShadow = true; m.userData.part = id; plugGroup.add(m); };
@@ -631,6 +716,25 @@ function setMode(m) {
 $('mWear').onclick = () => setMode('wear');
 $('mExplode').onclick = () => setMode('explode');
 $('mPins').onclick = () => setMode('pins');
+function setPowerMode(p) {
+  st.pwr = p;
+  press(['pOrig', 'pReg33', 'pDirect'], { orig: 'pOrig', reg33: 'pReg33', direct: 'pDirect' }[p]);
+  const pm = POWER_MODES[p];
+  CABLES = pm.cables;
+  WIRES = CABLES.flatMap((c) => c.wires.map(([net, a, b]) => ({ net, a, b, cable: c.id })));
+  if (benchBatNote) benchBatNote = replaceSprite(benchBatNote, pm.benchNote, pm.warn ? '#ffb394' : '#c9d6d9', 0.3, 'rgba(10,16,18,0)');
+  if (mtTitleSprite) mtTitleSprite = replaceSprite(mtTitleSprite, pm.mtTitle, '#ffffff', 0.3);
+  const pn = $('pwrNote');
+  if (pn) { pn.textContent = pm.shortNote; pn.classList.toggle('warn', pm.warn); }
+  const bt = $('batTitle'), bs = $('batSteps'), bw = $('batWarn');
+  if (bt) bt.textContent = pm.batTitle;
+  if (bs) { bs.innerHTML = ''; for (const s of pm.batSteps) { const li = document.createElement('li'); li.textContent = s; bs.appendChild(li); } }
+  if (bw) bw.textContent = pm.batWarn;
+  buildPlugs(); renderPanel(); rebuildBenchWires();
+}
+$('pOrig').onclick = () => setPowerMode('orig');
+$('pReg33').onclick = () => setPowerMode('reg33');
+$('pDirect').onclick = () => setPowerMode('direct');
 $('fitAll').onclick = fitBench;
 $('pinNames').onchange = (e) => { st.pinNames = e.target.checked; rebuildBenchWires(); };
 for (const id of Object.keys(VIEWS)) $(id).onclick = () => setView(id);
@@ -678,4 +782,4 @@ showInfo(null); syncSliders();
 requestAnimationFrame(frame);
 // board silkscreen and labels are drawn on canvases, so wait for the local fonts first
 try { await Promise.all([document.fonts.load('600 44px "IBM Plex Sans Thai"', 'กขค ABC'), document.fonts.load('700 24px "IBM Plex Mono"', 'ABC 123')]); } catch { /* fall back to system fonts */ }
-buildBench(); buildPlugs(); renderPanel(); rebuildBenchWires();
+buildBench(); setPowerMode(st.pwr);

@@ -172,7 +172,7 @@
     });
 
     /* ---------- actions ---------- */
-    $('connect').addEventListener('click', () => { $('zeroMsg').textContent = ''; device.connect(); });
+    $('connect').addEventListener('click', () => { $('zeroMsg').textContent = ''; device.connect().then((ok) => { if (ok) device.send('n\n'); }); });
     $('disconnect').addEventListener('click', () => { cancelCountdown(); device.disconnect(); });
 
     let countdown = null;
@@ -242,6 +242,6 @@
         $('unsupported').hidden = false;
         $('connect').disabled = true;
     } else {
-        device.connect({ auto: true }).catch(() => {});
+        device.connect({ auto: true }).then((ok) => { if (ok) device.send('n\n'); }).catch(() => {});
     }
 })();

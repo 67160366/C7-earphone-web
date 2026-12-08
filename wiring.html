@@ -163,7 +163,14 @@ th { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .04
       <div id="wearRow"><div class="row"><label><input type="checkbox" id="person" checked> แสดงตัวคน</label><label><input type="checkbox" id="tags" checked> ป้ายชื่อ</label><label><input type="checkbox" id="xray" checked> มองทะลุเห็นบอร์ดข้างใน</label></div>
       <p class="note"><span class="dot" style="background:var(--ours)"></span>สีเขียวอมฟ้าและสีขาว = อุปกรณ์เสริมของเรา · <span class="dot" style="background:#25292e"></span>สีเทาเข้ม = หูฟังของผู้ใช้</p></div>
       <div id="benchRow" hidden>
-        <h2 style="margin-top:4px">เปิด/ปิดสายในผัง</h2>
+        <h2 style="margin-top:4px">รูปแบบการจ่ายไฟ</h2>
+        <div class="seg" style="--cols:3" role="group" aria-label="รูปแบบการจ่ายไฟ">
+          <button id="pOrig" aria-pressed="false">แบบเดิม<small>ESP32 → Adapter</small></button>
+          <button id="pReg33" aria-pressed="true">แบบที่ 1 (แนะนำ)<small>แบต → 3.3V → Adapter</small></button>
+          <button id="pDirect" aria-pressed="false">แบบที่ 2 (ตรง)<small>แบต → Adapter ตรงๆ</small></button>
+        </div>
+        <p class="note" id="pwrNote"></p>
+        <h2 style="margin-top:10px">เปิด/ปิดสายในผัง</h2>
         <div class="nets" id="nets"></div>
         <div class="row"><button class="btn ghost" id="fitAll">ดูทั้งผัง</button><label><input type="checkbox" id="pinNames"> ป้ายชื่อขาทุกขา (ปกติแสดงเฉพาะขาที่ต่อสาย)</label></div>
       </div>
@@ -248,19 +255,11 @@ th { font-size: 11px; color: var(--muted); font-weight: 600; letter-spacing: .04
       <p class="note">ยังไม่ได้ทดสอบสาย Qwiic 20 ซม. 2 ข้างกับบอร์ดจริง ถ้าอ่านค่าผิดพลาดในโหมดเก็บข้อมูลให้ลดความเร็วบัสในเฟิร์มแวร์</p>
     </div>
 
-    <div class="card">
-      <h2>วิธีต่อแบต</h2>
-      <ol class="steps">
-        <li>แบต LiPo 3.7 V: สายแดง → <span class="mono">B+</span>, สายดำ → <span class="mono">B-</span> ของ TP4056</li>
-        <li>TP4056 <span class="mono">OUT+</span> → สวิตช์เลื่อน → <span class="mono">VIN+</span> ของ MT3608</li>
-        <li>TP4056 <span class="mono">OUT-</span> → <span class="mono">VIN-</span> ของ MT3608</li>
-        <li>ยังไม่ต่อ ESP32: เปิดสวิตช์ หมุนตัวปรับของ MT3608 จนวัด <span class="mono">VOUT</span> ได้ 5.0 V</li>
-        <li>บัดกรีตัวเก็บประจุ 470 µF 10 V คร่อม <span class="mono">VOUT+</span> (ขาบวก) และ <span class="mono">VOUT-</span> (ขาที่มีแถบ) ของ MT3608 กันไฟตกตอน Wi-Fi ส่ง</li>
-        <li>MT3608 <span class="mono">VOUT+</span> → ขา <span class="mono">VIN</span>, <span class="mono">VOUT-</span> → ขา <span class="mono">GND</span> ของ ESP32</li>
-        <li>ชาร์จแบตผ่านช่อง USB-C ของ TP4056 ปิดสวิตช์ก่อนชาร์จ · เปลี่ยนตัวต้านทานตั้งกระแสบน TP4056 (เขียน 122 = 1.2 kΩ) เป็น 3 kΩ ให้ชาร์จที่ 400 mA</li>
-      </ol>
-      <p class="note warn">ห้ามต่อแบตเข้าขา 3V3 หรือ VIN โดยตรง และปิดสวิตช์แบตก่อนเสียบ USB เข้า ESP32</p>
-      <p class="note">เมื่อใช้แบต บอร์ดส่งข้อมูลทาง Wi-Fi ไปเซิร์ฟเวอร์ (ดู docs/WIFI.md) ใช้ได้ราว 3–4 ชั่วโมงต่อการชาร์จ (ค่าประมาณ ยังไม่ได้วัด) · ผังต่อสายในหน้านี้ยังไม่ได้วาดตัวเก็บประจุ ดูวงจรแบตแบบละเอียด (ตัวเก็บประจุ ตัวต้านทาน จุดบัดกรีทีละขั้น) ได้ที่หน้า <a href="battery.html" style="color:var(--accent)">วงจรแบต</a></p>
+    <div class="card" id="batCard">
+      <h2 id="batTitle">วิธีต่อแบต</h2>
+      <ol class="steps" id="batSteps"></ol>
+      <p class="note warn" id="batWarn"></p>
+      <p class="note">เมื่อใช้แบต บอร์ดส่งข้อมูลทาง Wi-Fi ไปเซิร์ฟเวอร์ (ดู docs/WIFI.md) ใช้ได้ราว 3–4 ชั่วโมงต่อการชาร์จ (ค่าประมาณ ยังไม่ได้วัด) · ผังต่อสายในหน้านี้ยังไม่ได้วาดตัวเก็บประจุ ดูวงจรแบตแบบละเอียด (ตัวเก็บประจุ ตัวต้านทาน จุดบัดกรีทีละขั้น) ได้ที่หน้า <a href="battery.html" style="color:var(--accent)">วงจรแบต</a> หรือดูตำแหน่งในกล่องที่ <a href="structure.html" style="color:var(--accent)">โครงสร้างในกล่อง</a></p>
     </div>
 
     <div class="card">

@@ -87,6 +87,8 @@
         st.last = s;
 
         const t = s.tDev;
+        // if the board rebooted (t_dev_ms jumped backwards), clear stale points so the chart does not draw backward lines
+        for (const k in series) { const a = series[k]; if (a.length && t < a[a.length - 1].t) a.length = 0; }
         for (const k of ['L', 'R']) if (s[k]) series[k].push({ t, euler: s[k].euler, acc: s[k].acc, gyro: s[k].gyro });
         if (s.C) series.C.push({ t, euler: [s.C.tilt[0], s.C.tilt[1], null], acc: s.C.acc, gyro: s.C.gyro });
         if (st.lr !== null) series.LR.push({ t, v: st.lr });
@@ -600,7 +602,7 @@
             let pen = false, prevT = null;
             for (const p of pts) {
                 const v = pick(p, i);
-                if (!Number.isFinite(v) || (prevT !== null && p.t - prevT > 200)) { pen = false; prevT = p.t; if (!Number.isFinite(v)) continue; }
+                if (!Number.isFinite(v) || (prevT !== null && (p.t - prevT > 200 || p.t < prevT))) { pen = false; prevT = p.t; if (!Number.isFinite(v)) continue; }
                 if (pen) g.lineTo(X(p.t), Y(v)); else { g.moveTo(X(p.t), Y(v)); pen = true; }
                 prevT = p.t;
             }

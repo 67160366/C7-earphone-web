@@ -1,0 +1,320 @@
+<!doctype html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>C7 Wiring Guide — คู่มือการต่อสายและระบบไฟ</title>
+<link rel="stylesheet" href="assets/fonts/fonts.css">
+<style>
+:root {
+  --bg: #0f1719; --card: #152125; --card2: #1b2a2f; --fg: #e6eff1; --muted: #93a6ac; --line: #26373c;
+  --accent: #3cc3cc; --accent-soft: #143439; --ok: #46c98b; --warn: #f08a62; --danger: #ef5350;
+  --c-3v3: #ef5350; --c-gnd: #9aa1a7; --c-sda: #4c8dff; --c-scl: #f2c037; --c-5v: #ff944d;
+  --font: "IBM Plex Sans Thai", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font-family: var(--font); font-size: 15px; line-height: 1.6; }
+.wrap { max-width: 1040px; margin: 0 auto; padding: 24px 18px 48px; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 8px 16px; border-bottom: 1px solid var(--line); padding-bottom: 14px; margin-bottom: 20px; }
+h1 { margin: 0; font-size: 1.5rem; }
+nav a { color: var(--accent); text-decoration: none; font-size: 14px; margin-left: 12px; }
+nav a:hover { text-decoration: underline; }
+.tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 18px; }
+@media (max-width: 640px) { .tabs { grid-template-columns: 1fr; } }
+.tab {
+  text-align: left; padding: 14px 16px; border-radius: 12px; border: 1px solid var(--line);
+  background: var(--card); color: var(--fg); cursor: pointer; font: inherit; transition: border-color .15s, background .15s;
+}
+.tab[aria-selected="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.tab .badge { display: inline-block; font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 99px; background: var(--ok); color: #082014; margin-bottom: 6px; }
+.tab .badge.alt { background: var(--accent); color: #072225; }
+.tab b { display: block; font-size: 1.05rem; }
+.tab small { color: var(--muted); font-size: 13px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 16px; }
+.card h2 { margin: 0 0 12px; font-size: 1rem; color: var(--accent); letter-spacing: .02em; }
+.diagram { background: #0c1214; border: 1px solid var(--line); border-radius: 10px; padding: 12px; overflow-x: auto; }
+.diagram svg { display: block; width: 100%; max-width: 960px; height: auto; margin: 0 auto; }
+.legend { display: flex; flex-wrap: wrap; gap: 14px; font-size: 13px; margin-top: 10px; color: var(--muted); }
+.dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: -1px; }
+.cols { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 780px) { .cols { grid-template-columns: 1fr; } }
+ol.steps { margin: 0; padding-left: 20px; }
+ol.steps li { margin: 7px 0; }
+.mono { font-family: var(--mono); font-size: 0.92em; }
+.pill { display: inline-block; padding: 1px 6px; border-radius: 5px; background: var(--card2); border: 1px solid var(--line); font-family: var(--mono); font-size: 12.5px; }
+.alert { border-left: 4px solid var(--warn); background: rgba(240, 138, 98, .1); padding: 12px 14px; border-radius: 8px; margin-top: 12px; font-size: 14px; }
+.alert.danger { border-left-color: var(--danger); background: rgba(239, 83, 80, .1); }
+.alert b { color: var(--warn); }
+.alert.danger b { color: var(--danger); }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-size: 12px; font-weight: 600; }
+.check { list-style: none; padding: 0; margin: 0; }
+.check li { margin: 8px 0; display: flex; gap: 8px; align-items: flex-start; }
+.check input { margin-top: 4px; accent-color: var(--accent); }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>C7 Wiring Guide · คู่มือการต่อสายและระบบไฟ</h1>
+      <div style="color:var(--muted);font-size:13.5px">กล่อง C7 ขนาด 96 × 60 × 35 มม. · ESP32 + BNO085 ×2 + GY-521</div>
+    </div>
+    <nav>
+      <a href="wiring.html">ผัง 3 มิติ (wiring.html)</a>
+      <a href="structure.html">โครงสร้างในกล่อง</a>
+      <a href="index.html">หน้าผู้ใช้</a>
+    </nav>
+  </header>
+
+  <div class="tabs" role="tablist">
+    <button class="tab" id="t1" role="tab" aria-selected="true">
+      <span class="badge">แนะนำที่สุดตอนนี้</span>
+      <b>แบบที่ 1: แบบเดิม (เปลี่ยน MT3608 ใหม่)</b>
+      <small>แบต → TP4056 → สวิตช์ → MT3608 (5.0V) → ESP32 VIN → 3V3 → Adapter 1</small>
+    </button>
+    <button class="tab" id="t2" role="tab" aria-selected="false">
+      <span class="badge alt">อัปเกรดแบตอึดขึ้น ~30%</span>
+      <b>แบบที่ 2: โมดูล 3.3V แยกจ่ายตรง</b>
+      <small>แบต → TP4056 → สวิตช์ → โมดูล 3.3V → แยกเข้า ESP32 3V3 + Adapter 1</small>
+    </button>
+  </div>
+
+  <!-- OPTION 1 -->
+  <section id="panel1">
+    <div class="card">
+      <h2>ผังการต่อสาย · แบบที่ 1 (MT3608 5.0 V → ESP32 VIN)</h2>
+      <div class="diagram">
+        <svg viewBox="0 0 920 300" xmlns="http://www.w3.org/2000/svg" font-family="IBM Plex Sans Thai, sans-serif">
+          <!-- Power chain -->
+          <rect x="16" y="34" width="110" height="74" rx="10" fill="#1b2a2f" stroke="#ff944d" stroke-width="2"/>
+          <text x="71" y="65" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">LiPo 803040</text>
+          <text x="71" y="86" fill="#93a6ac" font-size="12" text-anchor="middle">3.7V (3.0–4.2V)</text>
+
+          <rect x="164" y="34" width="120" height="74" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="224" y="65" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">TP4056</text>
+          <text x="224" y="86" fill="#93a6ac" font-size="12" text-anchor="middle">USB-C ชาร์จ</text>
+
+          <rect x="322" y="34" width="88" height="74" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="366" y="65" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">สวิตช์</text>
+          <text x="366" y="86" fill="#93a6ac" font-size="12" text-anchor="middle">SS12D00</text>
+
+          <rect x="448" y="24" width="144" height="94" rx="10" fill="#1b2a2f" stroke="#ff944d" stroke-width="2"/>
+          <text x="520" y="56" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">MT3608 (ตัวใหม่)</text>
+          <text x="520" y="76" fill="#ff944d" font-size="13" font-weight="600" text-anchor="middle">ปรับ VOUT = 5.0V</text>
+          <text x="520" y="96" fill="#93a6ac" font-size="11.5" text-anchor="middle">+ C 470µF คร่อม VOUT</text>
+
+          <rect x="640" y="24" width="136" height="94" rx="10" fill="#1b2a2f" stroke="#46c98b" stroke-width="2"/>
+          <text x="708" y="56" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">ESP32 DevKit</text>
+          <text x="708" y="76" fill="#ff944d" font-size="12" text-anchor="middle">รับ 5V ที่ขา VIN / GND</text>
+          <text x="708" y="96" fill="#ef5350" font-size="12" text-anchor="middle">จ่าย 3.3V ออกขา 3V3</text>
+
+          <!-- I2C chain -->
+          <rect x="448" y="182" width="144" height="84" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="520" y="214" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">Qwiic Adapter 1</text>
+          <text x="520" y="236" fill="#93a6ac" font-size="12" text-anchor="middle">จุดแยก · 3.3V เท่านั้น</text>
+
+          <rect x="210" y="188" width="160" height="72" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="290" y="218" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">BNO085 ซ้าย (0x4A)</text>
+          <text x="290" y="238" fill="#93a6ac" font-size="12" text-anchor="middle">สาย Qwiic 20 ซม.</text>
+
+          <rect x="650" y="182" width="136" height="84" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="718" y="212" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">Qwiic Adapter 2</text>
+          <text x="718" y="232" fill="#93a6ac" font-size="11.5" text-anchor="middle">→ BNO085 ขวา (0x4B)</text>
+          <text x="718" y="250" fill="#93a6ac" font-size="11.5" text-anchor="middle">→ GY-521 (0x68)</text>
+
+          <!-- Wires -->
+          <line x1="126" y1="62" x2="164" y2="62" stroke="#ff944d" stroke-width="3"/>
+          <line x1="126" y1="80" x2="164" y2="80" stroke="#9aa1a7" stroke-width="3"/>
+          <line x1="284" y1="62" x2="322" y2="62" stroke="#ff944d" stroke-width="3"/>
+          <line x1="410" y1="62" x2="448" y2="62" stroke="#ff944d" stroke-width="3"/>
+          <path d="M284,80 L304,80 L304,132 L430,132 L430,86 L448,86" fill="none" stroke="#9aa1a7" stroke-width="3"/>
+          <line x1="592" y1="62" x2="640" y2="62" stroke="#ff944d" stroke-width="3.5"/>
+          <line x1="592" y1="82" x2="640" y2="82" stroke="#9aa1a7" stroke-width="3.5"/>
+          <text x="616" y="54" fill="#ff944d" font-size="11.5" text-anchor="middle">5.0V</text>
+
+          <!-- ESP32 -> Adapter 1 (4 wires) -->
+          <path d="M708,118 L708,150 L505,150 L505,182" fill="none" stroke="#ef5350" stroke-width="2.5"/>
+          <path d="M716,118 L716,156 L515,156 L515,182" fill="none" stroke="#9aa1a7" stroke-width="2.5"/>
+          <path d="M724,118 L724,162 L525,162 L525,182" fill="none" stroke="#4c8dff" stroke-width="2.5"/>
+          <path d="M732,118 L732,168 L535,168 L535,182" fill="none" stroke="#f2c037" stroke-width="2.5"/>
+          <text x="615" y="144" fill="#e6eff1" font-size="11.5" text-anchor="middle">จัมเปอร์ 4 เส้น (3V3, GND, D21, D22)</text>
+
+          <!-- Adapter 1 <-> BNO L / Adapter 2 -->
+          <line x1="370" y1="224" x2="448" y2="224" stroke="#3cc3cc" stroke-width="4"/>
+          <line x1="592" y1="224" x2="650" y2="224" stroke="#3cc3cc" stroke-width="4"/>
+          <text x="621" y="216" fill="#93a6ac" font-size="11" text-anchor="middle">5 ซม.</text>
+        </svg>
+      </div>
+      <div class="legend">
+        <span><span class="dot" style="background:var(--c-5v)"></span>แบต / 5.0V</span>
+        <span><span class="dot" style="background:var(--c-3v3)"></span>ไฟ 3.3V</span>
+        <span><span class="dot" style="background:var(--c-gnd)"></span>GND</span>
+        <span><span class="dot" style="background:var(--c-sda)"></span>SDA (D21)</span>
+        <span><span class="dot" style="background:var(--c-scl)"></span>SCL (D22)</span>
+      </div>
+      <div class="cols" style="margin-top:14px">
+        <div>
+          <h3 style="margin:0 0 8px;font-size:15px">ขั้นตอนการต่อ</h3>
+          <ol class="steps">
+            <li>ปิดสวิตช์ (OFF) แล้วบัดกรีแบต <span class="pill">B+ / B-</span> เข้า TP4056</li>
+            <li>ต่อ <span class="pill">TP4056 OUT+</span> → สวิตช์ → <span class="pill">MT3608 VIN+</span> และ <span class="pill">OUT-</span> → <span class="pill">VIN-</span></li>
+            <li><b>ยังไม่เสียบ ESP32:</b> เปิดสวิตช์แล้วหมุนทริมพอตบน MT3608 จนวัด <span class="pill">VOUT</span> ได้ <b>5.0 V</b></li>
+            <li>ปิดสวิตช์ บัดกรี <span class="pill">C 470µF</span> คร่อม <span class="pill">VOUT+ / VOUT-</span> (ดูขั้วให้ตรง)</li>
+            <li>ต่อ <span class="pill">VOUT+ / VOUT-</span> เข้าขา <span class="pill">VIN / GND</span> ของ ESP32</li>
+            <li>เสียบสายจัมเปอร์ 4 เส้นจาก ESP32 (<span class="pill">3V3, GND, D21, D22</span>) ไป Adapter 1</li>
+          </ol>
+        </div>
+        <div>
+          <h3 style="margin:0 0 8px;font-size:15px">ข้อดี</h3>
+          <ul style="margin:0;padding-left:18px">
+            <li>ตรงกับกล่อง 3D ขนาด 96×60×35 มม. ที่ออกแบบไว้เป๊ะ</li>
+            <li>ESP32 และเซ็นเซอร์ทุกตัวได้ไฟ <b>3.3 V นิ่ง ปลอดภัย 100%</b></li>
+            <li>ไม่ต้องรื้อสายใหม่ แค่เปลี่ยนบอร์ด MT3608 ตัวใหม่ (~15–25 บาท)</li>
+          </ul>
+          <div class="alert"><b>ข้อควรระวัง:</b> ปิดสวิตช์แบต (OFF) ทุกครั้งก่อนเสียบสาย USB เข้า ESP32</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- OPTION 2 -->
+  <section id="panel2" hidden>
+    <div class="card">
+      <h2>ผังการต่อสาย · แบบที่ 2 (โมดูล 3.3 V แยกจ่ายตรงให้ ESP32 + Adapter 1)</h2>
+      <div class="diagram">
+        <svg viewBox="0 0 920 300" xmlns="http://www.w3.org/2000/svg" font-family="IBM Plex Sans Thai, sans-serif">
+          <rect x="16" y="34" width="110" height="74" rx="10" fill="#1b2a2f" stroke="#ff944d" stroke-width="2"/>
+          <text x="71" y="65" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">LiPo 803040</text>
+          <text x="71" y="86" fill="#93a6ac" font-size="12" text-anchor="middle">3.7V (3.0–4.2V)</text>
+
+          <rect x="164" y="34" width="114" height="74" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="221" y="65" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">TP4056</text>
+          <text x="221" y="86" fill="#93a6ac" font-size="12" text-anchor="middle">USB-C ชาร์จ</text>
+
+          <rect x="314" y="34" width="84" height="74" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="356" y="65" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">สวิตช์</text>
+          <text x="356" y="86" fill="#93a6ac" font-size="12" text-anchor="middle">SS12D00</text>
+
+          <rect x="434" y="24" width="166" height="94" rx="10" fill="#1b2a2f" stroke="#ef5350" stroke-width="2"/>
+          <text x="517" y="54" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">โมดูล 3.3V (≥500mA)</text>
+          <text x="517" y="75" fill="#ef5350" font-size="12.5" font-weight="600" text-anchor="middle">Buck-Boost / LDO 3.3V</text>
+          <text x="517" y="96" fill="#93a6ac" font-size="11.5" text-anchor="middle">แยกสาย VOUT 2 ทาง + C 470µF</text>
+
+          <rect x="656" y="24" width="136" height="94" rx="10" fill="#1b2a2f" stroke="#46c98b" stroke-width="2"/>
+          <text x="724" y="56" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">ESP32 DevKit</text>
+          <text x="724" y="76" fill="#ef5350" font-size="12" text-anchor="middle">รับ 3.3V ที่ขา 3V3 / GND</text>
+          <text x="724" y="96" fill="#93a6ac" font-size="11.5" text-anchor="middle">(ไม่ใช้ขา VIN)</text>
+
+          <rect x="444" y="184" width="146" height="82" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="517" y="216" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">Qwiic Adapter 1</text>
+          <text x="517" y="238" fill="#ef5350" font-size="12" text-anchor="middle">รับ 3.3V / GND ตรงจากโมดูล</text>
+
+          <rect x="210" y="190" width="160" height="70" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="290" y="220" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">BNO085 ซ้าย (0x4A)</text>
+          <text x="290" y="240" fill="#93a6ac" font-size="12" text-anchor="middle">สาย Qwiic 20 ซม.</text>
+
+          <rect x="656" y="184" width="136" height="82" rx="10" fill="#1b2a2f" stroke="#3cc3cc" stroke-width="1.5"/>
+          <text x="724" y="214" fill="#fff" font-size="14" font-weight="600" text-anchor="middle">Qwiic Adapter 2</text>
+          <text x="724" y="234" fill="#93a6ac" font-size="11.5" text-anchor="middle">→ BNO085 ขวา (0x4B)</text>
+          <text x="724" y="252" fill="#93a6ac" font-size="11.5" text-anchor="middle">→ GY-521 (0x68)</text>
+
+          <!-- Power wires -->
+          <line x1="126" y1="62" x2="164" y2="62" stroke="#ff944d" stroke-width="3"/>
+          <line x1="126" y1="80" x2="164" y2="80" stroke="#9aa1a7" stroke-width="3"/>
+          <line x1="278" y1="62" x2="314" y2="62" stroke="#ff944d" stroke-width="3"/>
+          <line x1="398" y1="62" x2="434" y2="62" stroke="#ff944d" stroke-width="3"/>
+          <path d="M278,80 L296,80 L296,132 L416,132 L416,86 L434,86" fill="none" stroke="#9aa1a7" stroke-width="3"/>
+
+          <!-- 3.3V split to ESP32 3V3 -->
+          <line x1="600" y1="62" x2="656" y2="62" stroke="#ef5350" stroke-width="3.5"/>
+          <line x1="600" y1="82" x2="656" y2="82" stroke="#9aa1a7" stroke-width="3.5"/>
+          <text x="628" y="54" fill="#ef5350" font-size="11.5" text-anchor="middle">3.3V</text>
+
+          <!-- 3.3V split to Adapter 1 -->
+          <line x1="505" y1="118" x2="505" y2="184" stroke="#ef5350" stroke-width="3.5"/>
+          <line x1="529" y1="118" x2="529" y2="184" stroke="#9aa1a7" stroke-width="3.5"/>
+
+          <!-- I2C only (2 wires) between ESP32 & Adapter 1 -->
+          <path d="M720,118 L720,152 L555,152 L555,184" fill="none" stroke="#4c8dff" stroke-width="2.5"/>
+          <path d="M732,118 L732,162 L568,162 L568,184" fill="none" stroke="#f2c037" stroke-width="2.5"/>
+          <text x="650" y="146" fill="#e6eff1" font-size="11.5" text-anchor="middle">แค่ 2 เส้น (D21→SDA, D22→SCL)</text>
+
+          <line x1="370" y1="225" x2="444" y2="225" stroke="#3cc3cc" stroke-width="4"/>
+          <line x1="590" y1="225" x2="656" y2="225" stroke="#3cc3cc" stroke-width="4"/>
+        </svg>
+      </div>
+      <div class="cols" style="margin-top:14px">
+        <div>
+          <h3 style="margin:0 0 8px;font-size:15px">วิธีแยกสายจากโมดูล 3.3 V</h3>
+          <ol class="steps">
+            <li>บัดกรีสายออก <b>2 เส้นพร้อมกัน</b> ที่แผ่น <span class="pill">VOUT+</span> (3.3V) → เส้นหนึ่งเสียบ <span class="pill">ESP32 3V3</span> อีกเส้นเสียบ <span class="pill">Adapter 1 3V3</span></li>
+            <li>บัดกรีสายออก <b>2 เส้นพร้อมกัน</b> ที่แผ่น <span class="pill">VOUT-</span> (GND) → เส้นหนึ่งเสียบ <span class="pill">ESP32 GND</span> อีกเส้นเสียบ <span class="pill">Adapter 1 GND</span></li>
+            <li>ระหว่าง ESP32 กับ Adapter 1 เสียบสายจัมเปอร์แค่ <b>2 เส้น</b> (<span class="pill">D21 → SDA</span>, <span class="pill">D22 → SCL</span>)</li>
+            <li><b>ไม่ต้องใส่ตัวต้านทาน (Resistor)</b> ในสายไฟ 3.3V หรือ I2C</li>
+          </ol>
+        </div>
+        <div>
+          <h3 style="margin:0 0 8px;font-size:15px">ข้อดี / ข้อควรระวัง</h3>
+          <ul style="margin:0;padding-left:18px">
+            <li>ไม่ต้องใช้ MT3608 และไม่เสียพลังงานผ่าน AMS1117 แบตอึดขึ้น ~30–40%</li>
+            <li>เซ็นเซอร์และ ESP32 ใช้ไฟ 3.3 V นิ่งๆ ปลอดภัย 100%</li>
+          </ul>
+          <div class="alert"><b>ห้ามลืม:</b> ปิดสวิตช์แบต (OFF) ทุกครั้งก่อนเสียบ USB เข้า ESP32 เพื่อไม่ให้ไฟ 3.3V สองทางชนกัน</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- WARNINGS -->
+  <div class="card">
+    <h2>ข้อห้ามสำคัญ (กันบอร์ดพัง)</h2>
+    <div class="alert danger" style="margin-top:0">
+      <b>ห้ามต่อ 5 V เข้า Qwiic Adapter 1/2:</b> ตัวต้านทาน pull-up บน Adafruit BNO085 จะดึงสาย <span class="pill">SDA / SCL</span> ขึ้นเป็น 5 V วิ่งเข้าขา <span class="pill">D21 / D22</span> ของ ESP32 (รับได้สูงสุด 3.6 V) ทำให้ขา I2C พัง
+    </div>
+    <div class="alert">
+      <b>ไม่แนะนำให้ต่อแบต LiPo (3.7–4.2 V) เข้า Adapter ตรงๆ:</b> ตอนแบตชาร์จเต็ม 4.2 V ไฟบน <span class="pill">SDA / SCL</span> จะสูงเกิน 3.6 V เช่นกัน และห้ามใช้ตัวต้านทาน (Resistor) ลดแรงดันไฟเลี้ยงเพราะ ESP32 กินกระแสไม่คงที่
+    </div>
+  </div>
+
+  <!-- WIRE LENGTHS & CHECKLIST -->
+  <div class="cols">
+    <div class="card">
+      <h2>ความยาวสายไฟแนะนำ (กล่อง 96 × 60 × 35 มม.)</h2>
+      <table>
+        <tr><th>ชุดสาย</th><th>ระยะโมเดล</th><th>แนะนำตัด/ซื้อ</th></tr>
+        <tr><td>หูซ้าย / หูขวา (BNO085 → Adapter)</td><td class="mono">20 ซม.</td><td class="mono"><b>20 ซม. × 2</b> (Qwiic)</td></tr>
+        <tr><td>Adapter 1 ↔ Adapter 2</td><td class="mono">4.7 ซม.</td><td class="mono"><b>5 ซม. × 1</b> (Qwiic)</td></tr>
+        <tr><td>ESP32 ↔ Adapter 1</td><td class="mono">3.9–4.1 ซม.</td><td class="mono"><b>6–10 ซม.</b> (จัมเปอร์)</td></tr>
+        <tr><td>Adapter 2 ↔ GY-521</td><td class="mono">5.5–6.0 ซม.</td><td class="mono"><b>8–10 ซม.</b> (จัมเปอร์)</td></tr>
+        <tr><td>แบต → TP4056 → สวิตช์ → บอร์ดไฟ</td><td class="mono">3.2–4.3 ซม.</td><td class="mono"><b>5–6 ซม.</b> (บัดกรี)</td></tr>
+        <tr><td>บอร์ดไฟ → ESP32 / Adapter</td><td class="mono">6.0 ซม.</td><td class="mono"><b>7–8 ซม.</b> (จัมเปอร์ตัดปลาย)</td></tr>
+      </table>
+    </div>
+    <div class="card">
+      <h2>เช็กลิสต์ก่อนเปิดไฟจริง (ใช้มิเตอร์วัด)</h2>
+      <ul class="check">
+        <li><input type="checkbox"><span>ถอด ESP32 ออกก่อนปรับไฟ <span class="pill">VOUT</span> ให้ได้ <b>5.0 V</b> (แบบที่ 1) หรือ <b>3.3 V</b> (แบบที่ 2)</span></li>
+        <li><input type="checkbox"><span>เช็คขั้วตัวเก็บประจุ 470 µF (แถบสีที่ตัวถัง = ขาลบ <span class="pill">-</span> เข้า GND) และหุ้มท่อหด</span></li>
+        <li><input type="checkbox"><span>วัดขา <span class="pill">3V3</span> ที่เซ็นเซอร์หลังต่อครบ ต้องได้ <b>3.2 – 3.3 V</b> (ถ้าต่ำกว่า 3.0 V อย่าเพิ่งใช้งาน)</span></li>
+        <li><input type="checkbox"><span>เช็คว่าปิดสวิตช์แบต (OFF) แล้วทุกครั้งก่อนเสียบสาย USB เข้าคอมพิวเตอร์</span></li>
+      </ul>
+    </div>
+  </div>
+</div>
+
+<script>
+const t1 = document.getElementById('t1'), t2 = document.getElementById('t2');
+const p1 = document.getElementById('panel1'), p2 = document.getElementById('panel2');
+function show(n) {
+  t1.setAttribute('aria-selected', n === 1); t2.setAttribute('aria-selected', n === 2);
+  p1.hidden = n !== 1; p2.hidden = n !== 2;
+}
+t1.onclick = () => show(1);
+t2.onclick = () => show(2);
+</script>
+</body>
+</html>

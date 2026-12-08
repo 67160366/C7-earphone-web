@@ -439,7 +439,7 @@ uint16_t lastRepRight   = 0;
 
 const unsigned long EAR_POLL_MS      = 15;   // อ่าน BNO085 ทุก 15 ms (~66 Hz)
 const unsigned long C7_POLL_MS       = 20;   // อ่าน MPU6050 ทุก 20 ms (50 Hz)
-const unsigned long SEND_INTERVAL_MS = 200;  // ส่ง JSON ออก USB ทุก 200 ms (5 Hz)
+const unsigned long SEND_INTERVAL_MS = 50;   // ส่ง JSON ออก USB ทุก 50 ms (20 Hz ให้หน้า user ลื่นขึ้น)
 const unsigned long SENSOR_STALE_MS  = 500;  // อายุข้อมูลสดสูงสุดตาม Protocol v2
 const unsigned long DIAG_LOG_MS      = 1000; // ส่ง [ESP-LOG] สรุปสถานะทุก 1 วินาที
 const unsigned long HEALTH_CHECK_MS  = 3000; // เช็คสายหลุด/ต่อใหม่อัตโนมัติทุก 3 วินาที
@@ -1155,7 +1155,11 @@ String earAccuracyText(SafeBNO085 &bno) {
 // - ต่อ Wi-Fi ได้แล้ว: เก็บตัวอย่างทุก cfgPeriodMs ลงคิว แล้ว task แยก (core 0) POST เป็นชุดทุก 1 วินาที
 //   ไปที่ api/ingest.php การส่งไม่บล็อกการอ่านเซ็นเซอร์ใน loop() และ USB ยังส่ง JSON v2 เหมือนเดิม
 // ============================================================================
-const char *FIRMWARE_TAG    = "c7-wifi-5";
+// ตั้งเป็น 0 เพื่อปิด Wi-Fi (ใช้ผ่านสาย USB อย่างเดียว กัน Brownout ตอนสาย USB จ่ายไฟไม่พอ)
+// เปลี่ยนกลับเป็น 1 เมื่อต้องการเปิด Wi-Fi
+#define ENABLE_WIFI 0
+
+const char *FIRMWARE_TAG    = "c7-wifi-5-usb";
 const char *NET_DEFAULT_URL = "http://192.168.137.1:8090/api/ingest.php"; // เครื่องนี้ผ่าน Mobile hotspot ของ Windows (แก้ได้ในหน้าตั้งค่า)
 const char *NET_AP_PASSWORD = "c7setup1";                // รหัสของ Wi-Fi โหมดตั้งค่า (อย่างน้อย 8 ตัว)
 const unsigned long NET_CONNECT_TIMEOUT_MS = 20000;      // ต่อ Wi-Fi ไม่ได้ภายในเวลานี้ -> โหมดตั้งค่า
@@ -1708,6 +1712,11 @@ void netUploadTask(void *arg) {
 }
 
 void netSetup() {
+#if !ENABLE_WIFI
+  WiFi.mode(WIFI_OFF);
+  logStep("NET Wi-Fi disabled (ENABLE_WIFI=0, USB-only mode)");
+  return;
+#endif
   char uid[20];
   const uint64_t mac = ESP.getEfuseMac();
   snprintf(uid, sizeof(uid), "c7-%02x%02x%02x%02x%02x%02x",
@@ -1737,6 +1746,10 @@ void netSetup() {
 
 // เรียกทุกรอบ loop(): หน้าเว็บของบอร์ด, สถานะ Wi-Fi, เก็บตัวอย่างลงคิว
 void netLoop(unsigned long nowMs, bool valid, bool leftFresh, bool rightFresh, bool c7Fresh) {
+#if !ENABLE_WIFI
+  (void)nowMs; (void)valid; (void)leftFresh; (void)rightFresh; (void)c7Fresh;
+  return;
+#endif
   netServer.handleClient();
   if (netState == NET_PORTAL) netDns.processNextRequest();
   if (netRestartAtMs && (long)(nowMs - netRestartAtMs) >= 0) ESP.restart();
